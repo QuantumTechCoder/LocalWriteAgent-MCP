@@ -1,0 +1,25 @@
+{
+  "name": "mcp-listener",
+  "version": "1.0.0",
+  "description": "Local CLI Listener for LocalWriteAgent-MCP with strict sandboxing and interactive diff filtering",
+  "type": "module",
+  "main": "dist/index.js",
+  "bin": {
+    "mcp-listener": "./dist/index.js"
+  },
+  "scripts": {
+    "build": "tsc",
+    "start": "node dist/index.js",
+    "dev": "tsc -w"
+  },
+  "dependencies": {
+    "chalk": "^5.4.1",
+    "commander": "^13.1.0",
+    "ws": "^8.18.0"
+  },
+  "devDependencies": {
+    "@types/node": "^22.13.4",
+    "@types/ws": "^8.5.14",
+    "typescript": "^5.7.3"
+  }
+}
