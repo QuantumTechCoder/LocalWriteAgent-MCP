@@ -3,3 +3,4 @@ uvicorn[standard]>=0.34.0
 websockets>=14.0
 gradio>=5.20.0
 pydantic>=2.10.0
+spaces

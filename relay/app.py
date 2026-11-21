@@ -11,6 +11,17 @@ from fastapi import FastAPI, Request, Response, WebSocket, WebSocketDisconnect
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 
+# Hugging Face ZeroGPU keepalive import & decorator
+try:
+    import spaces
+except ImportError:
+    class spaces:
+        @staticmethod
+        def GPU(func=None, **kwargs):
+            if func is None:
+                return lambda f: f
+            return func
+
 # Configure logging (Zero-knowledge: never log file contents or tool arguments)
 logging.basicConfig(level=logging.INFO, format="%(asctime)s [%(levelname)s] %(message)s")
 logger = logging.getLogger("LocalWriteAgent-Relay")
@@ -503,8 +514,14 @@ async def mcp_delete_handler():
 
 
 # ---------------------------------------------------------------------------
-# Gradio UI Dashboard
+# Gradio UI Dashboard & ZeroGPU Keepalive
 # ---------------------------------------------------------------------------
+@spaces.GPU
+def check_gpu_status():
+    """Dummy GPU call required by Hugging Face ZeroGPU runtime to keep container alive."""
+    return "⚡ **ZeroGPU Online**"
+
+
 def get_status_info():
     uptime = int(time.time() - START_TIME)
     tunnels = session_registry.count()
@@ -521,6 +538,13 @@ with gr.Blocks(title="LocalWriteAgent-MCP Relay") as demo:
         status_box = gr.Markdown(value=get_status_info())
         refresh_btn = gr.Button("🔄 Refresh Status", size="sm")
         refresh_btn.click(fn=get_status_info, outputs=status_box)
+
+        gpu_status_box = gr.Markdown(value="⚡ **ZeroGPU Ready**")
+        gpu_btn = gr.Button("⚡ Ping GPU", size="sm")
+        gpu_btn.click(fn=check_gpu_status, outputs=gpu_status_box)
+
+    # Trigger ZeroGPU check on UI load to ensure ZeroGPU supervisor registers active GPU usage
+    demo.load(fn=check_gpu_status, outputs=gpu_status_box)
 
     gr.Markdown("---")
 
