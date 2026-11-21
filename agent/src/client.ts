@@ -35,13 +35,18 @@ export class TunnelClient {
       wsUrl = 'wss://' + wsUrl.substring(8);
     }
 
-    const separator = wsUrl.includes('?') ? '&' : '?';
-    const targetUrl = `${wsUrl.replace(/\/+$/, '')}/connect${separator}key=${this.sessionKey}`;
+    // Connect to /connect endpoint without putting key in query parameter (C1)
+    const targetUrl = `${wsUrl.replace(/\/+$/, '')}/connect`;
 
     console.log(chalk.dim(`Connecting to relay: ${wsUrl}...`));
 
     try {
-      this.ws = new WebSocket(targetUrl);
+      // Pass session key in Authorization Bearer header and Sec-WebSocket-Protocol (C1)
+      this.ws = new WebSocket(targetUrl, {
+        headers: {
+          Authorization: `Bearer ${this.sessionKey}`,
+        },
+      });
     } catch (err) {
       console.error(chalk.red(`Failed to initialize WebSocket: ${err instanceof Error ? err.message : String(err)}`));
       this.scheduleReconnect();
@@ -60,6 +65,24 @@ export class TunnelClient {
         request = JSON.parse(data.toString());
       } catch {
         console.error(chalk.red(`Received malformed JSON message from relay.`));
+        return;
+      }
+
+      // Application-level ping/pong (M9)
+      if (request.method === 'ping') {
+        if (this.ws && this.ws.readyState === WebSocket.OPEN) {
+          this.ws.send(JSON.stringify({ jsonrpc: '2.0', method: 'pong' }));
+        }
+        return;
+      }
+
+      // Relay timeout cancellation (H2)
+      if (request.method === 'tools/cancel') {
+        const cancelId = (request.params as { id?: string | number })?.id || request.id;
+        if (cancelId) {
+          console.log(chalk.yellow(`⚠ Request ${cancelId} was cancelled by relay (timeout).`));
+          this.rpcHandler.cancelRequest(cancelId);
+        }
         return;
       }
 
@@ -84,7 +107,6 @@ export class TunnelClient {
     });
 
     this.ws.on('ping', () => {
-      // ws client automatically replies with pong, but we can verify here
       if (this.ws && this.ws.readyState === WebSocket.OPEN) {
         this.ws.pong();
       }
@@ -102,7 +124,17 @@ export class TunnelClient {
       }
 
       if (code === 4000) {
-        console.error(chalk.bold.red(`❌ Relay rejected session key format: ${reasonStr}`));
+        console.error(chalk.bold.red(`❌ Relay rejected session key: ${reasonStr}`));
+        process.exit(1);
+      }
+
+      if (code === 4001) {
+        console.error(chalk.bold.red(`❌ Relay session expired: ${reasonStr}`));
+        process.exit(1);
+      }
+
+      if (code === 4008) {
+        console.error(chalk.bold.red(`❌ Relay capacity reached (max active tunnels). Please retry later.`));
         process.exit(1);
       }
 

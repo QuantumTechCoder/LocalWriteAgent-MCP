@@ -7,7 +7,8 @@ import { ToolResult } from '../types.js';
 export async function executeDeleteFile(
   args: { file_path: string },
   sandbox: SandboxManager,
-  permissions: PermissionEngine
+  permissions: PermissionEngine,
+  requestId?: string | number
 ): Promise<ToolResult> {
   const { file_path } = args;
 
@@ -44,10 +45,15 @@ export async function executeDeleteFile(
     // ignore read error for stats
   }
 
-  // Permission check with delete warning
-  const permCheck = await permissions.checkWritePermission(canonicalPath, 'delete', () => {
-    VisualDiff.renderDeletePreview(relativeDisplay, { size: stat.size, lines: lineCount });
-  });
+  // Permission check with delete warning (ALWAYS requires confirmation)
+  const permCheck = await permissions.checkWritePermission(
+    canonicalPath,
+    'delete',
+    () => {
+      VisualDiff.renderDeletePreview(relativeDisplay, { size: stat.size, lines: lineCount });
+    },
+    requestId
+  );
 
   if (!permCheck.allowed) {
     return {

@@ -34,6 +34,7 @@ export type AccessType = 'read' | 'write' | 'both';
 
 export interface CliOptions {
   dir: string;
+  autoApprove: boolean;
   filter: boolean;
   relay: string;
   key?: string;

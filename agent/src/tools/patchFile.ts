@@ -7,7 +7,8 @@ import { ToolResult } from '../types.js';
 export async function executePatchFile(
   args: { file_path: string; target_text: string; replacement_text: string },
   sandbox: SandboxManager,
-  permissions: PermissionEngine
+  permissions: PermissionEngine,
+  requestId?: string | number
 ): Promise<ToolResult> {
   const { file_path, target_text, replacement_text } = args;
 
@@ -88,9 +89,14 @@ export async function executePatchFile(
     originalContent.substring(firstIndex + target_text.length);
 
   // Permission check with diff rendering
-  const permCheck = await permissions.checkWritePermission(canonicalPath, 'patch', () => {
-    VisualDiff.renderPatchDiff(relativeDisplay, target_text, replacement_text, originalContent);
-  });
+  const permCheck = await permissions.checkWritePermission(
+    canonicalPath,
+    'patch',
+    () => {
+      VisualDiff.renderPatchDiff(relativeDisplay, target_text, replacement_text, originalContent);
+    },
+    requestId
+  );
 
   if (!permCheck.allowed) {
     return {
@@ -99,13 +105,31 @@ export async function executePatchFile(
     };
   }
 
+  // Atomic file write using temporary file (M7)
+  const tmpSuffix = `.tmp.${Date.now()}.${Math.random().toString(36).substring(2, 8)}`;
+  const tmpPath = `${canonicalPath}${tmpSuffix}`;
+
   try {
-    fs.writeFileSync(canonicalPath, patchedContent, 'utf8');
+    fs.writeFileSync(tmpPath, patchedContent, 'utf8');
+    fs.renameSync(tmpPath, canonicalPath);
+
     return {
       isError: false,
-      content: [{ type: 'text', text: `Successfully patched '${relativeDisplay}'.` }],
+      content: [
+        {
+          type: 'text',
+          text: `Successfully patched '${relativeDisplay}'. Replaced 1 exact match (${target_text.length} chars -> ${replacement_text.length} chars).`,
+        },
+      ],
     };
   } catch (err) {
+    if (fs.existsSync(tmpPath)) {
+      try {
+        fs.unlinkSync(tmpPath);
+      } catch {
+        // ignore
+      }
+    }
     return {
       isError: true,
       content: [{ type: 'text', text: `Failed to write patched file: ${err instanceof Error ? err.message : String(err)}` }],

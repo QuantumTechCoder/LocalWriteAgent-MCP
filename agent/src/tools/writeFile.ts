@@ -8,7 +8,8 @@ import { ToolResult } from '../types.js';
 export async function executeWriteFile(
   args: { file_path: string; content: string },
   sandbox: SandboxManager,
-  permissions: PermissionEngine
+  permissions: PermissionEngine,
+  requestId?: string | number
 ): Promise<ToolResult> {
   const { file_path, content } = args;
 
@@ -41,9 +42,14 @@ export async function executeWriteFile(
   const oldContent = fileExists ? fs.readFileSync(canonicalPath, 'utf8') : '';
 
   // Permission check with diff rendering
-  const permCheck = await permissions.checkWritePermission(canonicalPath, 'write', () => {
-    VisualDiff.renderTextDiff(relativeDisplay, oldContent, content);
-  });
+  const permCheck = await permissions.checkWritePermission(
+    canonicalPath,
+    'write',
+    () => {
+      VisualDiff.renderTextDiff(relativeDisplay, oldContent, content);
+    },
+    requestId
+  );
 
   if (!permCheck.allowed) {
     return {
@@ -52,13 +58,21 @@ export async function executeWriteFile(
     };
   }
 
+  // Atomic file write using temporary file (M7)
+  const parentDir = path.dirname(canonicalPath);
+  const tmpSuffix = `.tmp.${Date.now()}.${Math.random().toString(36).substring(2, 8)}`;
+  const tmpPath = `${canonicalPath}${tmpSuffix}`;
+
   try {
-    const parentDir = path.dirname(canonicalPath);
     if (!fs.existsSync(parentDir)) {
       fs.mkdirSync(parentDir, { recursive: true });
     }
 
-    fs.writeFileSync(canonicalPath, content, 'utf8');
+    // Write to temp file first
+    fs.writeFileSync(tmpPath, content, 'utf8');
+
+    // Atomically rename temp file to target
+    fs.renameSync(tmpPath, canonicalPath);
 
     const bytesWritten = Buffer.byteLength(content, 'utf8');
     const lineCount = content.split(/\r?\n/).length;
@@ -73,6 +87,13 @@ export async function executeWriteFile(
       ],
     };
   } catch (err) {
+    if (fs.existsSync(tmpPath)) {
+      try {
+        fs.unlinkSync(tmpPath);
+      } catch {
+        // ignore cleanup error
+      }
+    }
     return {
       isError: true,
       content: [{ type: 'text', text: `Failed to write file: ${err instanceof Error ? err.message : String(err)}` }],

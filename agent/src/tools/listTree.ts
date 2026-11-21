@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { SandboxManager } from '../security/sandbox.js';
+import { PermissionEngine } from '../security/permissions.js';
 import { ToolResult } from '../types.js';
 
 const EXCLUDED_DIRS = new Set([
@@ -28,7 +29,9 @@ interface TreeNode {
 
 export async function executeListTree(
   args: { dir_path?: string; max_depth?: number },
-  sandbox: SandboxManager
+  sandbox: SandboxManager,
+  permissions: PermissionEngine,
+  requestId?: string | number
 ): Promise<ToolResult> {
   const targetDir = args.dir_path ? args.dir_path : '.';
   const maxDepth = typeof args.max_depth === 'number' && args.max_depth > 0 ? args.max_depth : 3;
@@ -47,6 +50,20 @@ export async function executeListTree(
     return {
       isError: true,
       content: [{ type: 'text', text: `Specified path is not a directory: ${targetDir}` }],
+    };
+  }
+
+  // Permission check before listing tree (prevents arbitrary folder enumeration outside CWD)
+  const permCheck = await permissions.checkReadPermission(canonicalPath, requestId);
+  if (!permCheck.allowed) {
+    return {
+      isError: true,
+      content: [
+        {
+          type: 'text',
+          text: `[Permission Denied] ${permCheck.reason || 'Directory traversal permission was denied by the developer.'}`,
+        },
+      ],
     };
   }
 
@@ -98,23 +115,30 @@ export async function executeListTree(
     const lines: string[] = [];
     nodes.forEach((node, idx) => {
       const isLast = idx === nodes.length - 1;
-      const connector = isLast ? '└── ' : '├── ';
-      const subPrefix = isLast ? '    ' : '│   ';
+      const marker = isLast ? '└── ' : '├── ';
+      const nextPrefix = prefix + (isLast ? '    ' : '│   ');
 
-      lines.push(`${prefix}${connector}${node.name}${node.isDirectory ? '/' : ''}`);
-      if (node.children && node.children.length > 0) {
-        lines.push(...renderTextTree(node.children, prefix + subPrefix));
+      if (node.isDirectory) {
+        lines.push(`${prefix}${marker}${node.name}/`);
+        if (node.children && node.children.length > 0) {
+          lines.push(...renderTextTree(node.children, nextPrefix));
+        }
+      } else {
+        lines.push(`${prefix}${marker}${node.name}`);
       }
     });
     return lines;
   };
 
-  const rootNodes = buildTree(canonicalPath, 1);
-  const displayRoot = sandbox.getRelativeDisplayPath(canonicalPath);
-  const treeOutput = [`${displayRoot}/`, ...renderTextTree(rootNodes)].join('\n');
+  const treeData = buildTree(canonicalPath, 1);
+  const relativeDisplay = sandbox.getRelativeDisplayPath(canonicalPath);
+  const formattedLines = renderTextTree(treeData);
+
+  const header = `📁 Directory tree for '${relativeDisplay}' (max depth: ${maxDepth}):\n`;
+  const resultText = header + (formattedLines.length > 0 ? formattedLines.join('\n') : '(empty directory)');
 
   return {
     isError: false,
-    content: [{ type: 'text', text: treeOutput }],
+    content: [{ type: 'text', text: resultText }],
   };
 }

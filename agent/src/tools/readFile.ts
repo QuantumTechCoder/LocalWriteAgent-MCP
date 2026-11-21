@@ -3,10 +3,13 @@ import { SandboxManager } from '../security/sandbox.js';
 import { PermissionEngine } from '../security/permissions.js';
 import { ToolResult } from '../types.js';
 
+const MAX_UNBOUNDED_READ_BYTES = 5 * 1024 * 1024; // 5 MB
+
 export async function executeReadFile(
   args: { file_path: string; start_line?: number; end_line?: number },
   sandbox: SandboxManager,
-  permissions: PermissionEngine
+  permissions: PermissionEngine,
+  requestId?: string | number
 ): Promise<ToolResult> {
   const { file_path, start_line, end_line } = args;
 
@@ -34,8 +37,23 @@ export async function executeReadFile(
     };
   }
 
+  // Size limit protection (M1)
+  const isLineBounded = typeof start_line === 'number' || typeof end_line === 'number';
+  if (!isLineBounded && stat.size > MAX_UNBOUNDED_READ_BYTES) {
+    const sizeMb = (stat.size / (1024 * 1024)).toFixed(2);
+    return {
+      isError: true,
+      content: [
+        {
+          type: 'text',
+          text: `File size (${sizeMb} MB) exceeds maximum allowed unbounded read size (5 MB). Please provide 'start_line' and 'end_line' parameters to read specific sections.`,
+        },
+      ],
+    };
+  }
+
   // Permission check
-  const permCheck = await permissions.checkReadPermission(canonicalPath);
+  const permCheck = await permissions.checkReadPermission(canonicalPath, requestId);
   if (!permCheck.allowed) {
     return {
       isError: true,
@@ -54,7 +72,7 @@ export async function executeReadFile(
   }
 
   // Handle line range slicing if specified (1-indexed)
-  if (typeof start_line === 'number' || typeof end_line === 'number') {
+  if (isLineBounded) {
     const lines = content.split(/\r?\n/);
     const totalLines = lines.length;
 

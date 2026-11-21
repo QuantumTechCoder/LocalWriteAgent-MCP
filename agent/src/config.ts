@@ -5,19 +5,23 @@ import { CliOptions } from './types.js';
 export function parseCliArgs(): CliOptions {
   program
     .name('mcp-listener')
-    .description('Local CLI listener for LocalWriteAgent-MCP with strict sandboxing and interactive diff filtering')
+    .description('Local CLI listener for LocalWriteAgent-MCP with strict sandboxing and interactive diff review')
     .version('1.0.0')
     .option('-d, --dir <path>', 'Base working directory to allow local file access', process.cwd())
-    .option('-f, --filter', 'Enable Edit Filter Mode (prompts with color diff before write/patch/delete)', false)
+    .option('-y, --yes', 'Auto-approve file writes and patches inside CWD without confirmation prompt (unrestricted mode)', false)
+    .option('--unrestricted', 'Alias for --yes', false)
+    .option('-f, --filter', 'Enable Edit Filter Mode (now enabled by default)', true)
     .option('-r, --relay <url>', 'WebSocket relay URL', process.env.RELAY_URL || 'wss://quantumtechcoder-claudelocalwrite-mcp.hf.space')
-    .option('-k, --key <key>', 'Specify an existing 10-character session key instead of generating one')
+    .option('-k, --key <key>', 'Specify an existing 10-character session key (must have at least 8 distinct characters)')
     .parse(process.argv);
 
   const opts = program.opts();
+  const autoApprove = Boolean(opts.yes || opts.unrestricted);
 
   return {
     dir: path.resolve(opts.dir),
-    filter: Boolean(opts.filter),
+    autoApprove,
+    filter: !autoApprove,
     relay: String(opts.relay),
     key: opts.key ? String(opts.key).toUpperCase() : undefined,
   };

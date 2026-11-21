@@ -13,42 +13,48 @@ export interface PermissionCheckResult {
 
 export class PermissionEngine {
   private sandbox: SandboxManager;
-  private filterMode: boolean;
+  private autoApprove: boolean; // true if --yes / --unrestricted is specified
 
   // Session grants
   private sessionAllowedFiles = new Set<string>(); // Files approved with [A]lways
   private externalFolderGrants = new Map<string, AccessType>(); // External folders approved with [S]ession
 
-  constructor(sandbox: SandboxManager, filterMode: boolean) {
+  constructor(sandbox: SandboxManager, autoApprove: boolean = false) {
     this.sandbox = sandbox;
-    this.filterMode = filterMode;
+    this.autoApprove = autoApprove;
   }
 
-  public isFilterMode(): boolean {
-    return this.filterMode;
+  public isAutoApprove(): boolean {
+    return this.autoApprove;
   }
 
   /**
-   * Check if reading a file is allowed
+   * Check if reading a file or directory is allowed
    */
-  public async checkReadPermission(filePath: string): Promise<PermissionCheckResult> {
-    const canonicalPath = this.sandbox.resolveCanonicalPath(filePath);
+  public async checkReadPermission(
+    targetPath: string,
+    requestId?: string | number
+  ): Promise<PermissionCheckResult> {
+    const canonicalPath = this.sandbox.resolveCanonicalPath(targetPath);
     const relativeDisplay = this.sandbox.getRelativeDisplayPath(canonicalPath);
 
     // 1. Sensitive file check (even inside CWD)
     const sensitive = isSensitivePath(canonicalPath);
     if (sensitive.isSensitive) {
-      console.log(chalk.bold.red(`\n⚠️  SECURITY ALERT: Claude is requesting to READ sensitive file: ${chalk.underline(relativeDisplay)}`));
+      console.log(
+        chalk.bold.red(`\n⚠️  SECURITY ALERT: Claude is requesting to READ sensitive path: ${chalk.underline(relativeDisplay)}`)
+      );
       console.log(chalk.yellow(`   Reason: ${sensitive.reason}`));
 
       const answer = await promptQueue.askChoice(
-        chalk.bold(`   Allow Claude to read this sensitive file? [Y]es once / [N]o (default: N): `),
+        chalk.bold(`   Allow Claude to read this sensitive path? [Y]es once / [N]o (default: N): `),
         ['Y', 'N'],
-        'N'
+        'N',
+        requestId
       );
 
       if (answer !== 'Y') {
-        return { allowed: false, reason: `User denied access to sensitive file: ${relativeDisplay}` };
+        return { allowed: false, reason: `User denied access to sensitive path: ${relativeDisplay}` };
       }
       return { allowed: true };
     }
@@ -67,13 +73,14 @@ export class PermissionEngine {
     // 4. Outside CWD - prompt developer
     const folder = path.dirname(canonicalPath);
     console.log(chalk.bold.yellow(`\n📂 EXTERNAL FILE ACCESS: Claude wants to READ outside working directory:`));
-    console.log(chalk.cyan(`   File:   ${canonicalPath}`));
+    console.log(chalk.cyan(`   Path:   ${canonicalPath}`));
     console.log(chalk.cyan(`   Folder: ${folder}`));
 
     const permChoice = await promptQueue.askChoice(
       chalk.bold(`   Grant access? [R]ead / [B]oth (Read+Write) / [N]o (default: N): `),
       ['R', 'B', 'N'],
-      'N'
+      'N',
+      requestId
     );
 
     if (permChoice === 'N') {
@@ -83,7 +90,8 @@ export class PermissionEngine {
     const scopeChoice = await promptQueue.askChoice(
       chalk.bold(`   Permission scope? [O]nce / [S]ession for this folder (default: O): `),
       ['O', 'S'],
-      'O'
+      'O',
+      requestId
     );
 
     const grantedType: AccessType = permChoice === 'B' ? 'both' : 'read';
@@ -102,7 +110,8 @@ export class PermissionEngine {
   public async checkWritePermission(
     filePath: string,
     action: 'write' | 'patch' | 'delete',
-    renderDiffPrompt?: () => void
+    renderDiffPrompt?: () => void,
+    requestId?: string | number
   ): Promise<PermissionCheckResult> {
     const canonicalPath = this.sandbox.resolveCanonicalPath(filePath);
     const relativeDisplay = this.sandbox.getRelativeDisplayPath(canonicalPath);
@@ -110,7 +119,13 @@ export class PermissionEngine {
     // 1. Sensitive file check
     const sensitive = isSensitivePath(canonicalPath);
     if (sensitive.isSensitive) {
-      console.log(chalk.bold.red(`\n⚠️  SECURITY ALERT: Claude is requesting to ${action.toUpperCase()} sensitive file: ${chalk.underline(relativeDisplay)}`));
+      console.log(
+        chalk.bold.red(
+          `\n⚠️  SECURITY ALERT: Claude is requesting to ${action.toUpperCase()} sensitive file: ${chalk.underline(
+            relativeDisplay
+          )}`
+        )
+      );
       console.log(chalk.yellow(`   Reason: ${sensitive.reason}`));
 
       if (renderDiffPrompt) renderDiffPrompt();
@@ -118,7 +133,8 @@ export class PermissionEngine {
       const answer = await promptQueue.askChoice(
         chalk.bold(`   Allow Claude to ${action} this sensitive file? [Y]es once / [N]o (default: N): `),
         ['Y', 'N'],
-        'N'
+        'N',
+        requestId
       );
 
       if (answer !== 'Y') {
@@ -129,18 +145,39 @@ export class PermissionEngine {
 
     // 2. Check if inside CWD
     if (this.sandbox.isInsideCwd(canonicalPath)) {
-      // In default mode (no --filter), auto-approve inside CWD
-      if (!this.filterMode) {
+      // CRITICAL RULE (C2): delete_file ALWAYS requires interactive confirmation, even with --yes / autoApprove!
+      if (action === 'delete') {
+        console.log(chalk.bold.red(`\n🗑️  DELETE FILE REQUEST: Claude wants to DELETE file: ${chalk.underline(relativeDisplay)}`));
+        if (renderDiffPrompt) renderDiffPrompt();
+
+        const delChoice = await promptQueue.askChoice(
+          chalk.bold.red(`   CONFIRM DELETION: Are you sure you want to delete '${relativeDisplay}'? [Y]es / [N]o (default: N): `),
+          ['Y', 'N'],
+          'N',
+          requestId
+        );
+
+        if (delChoice !== 'Y') {
+          return { allowed: false, reason: `User rejected file deletion: ${relativeDisplay}` };
+        }
         return { allowed: true };
       }
 
-      // In --filter mode: check if this file was already approved with [A]lways for this session
+      // If unrestricted / autoApprove mode (--yes) is active, auto-approve writes and patches inside CWD
+      if (this.autoApprove) {
+        return { allowed: true };
+      }
+
+      // Default mode (Safe Edit Filter Mode):
+      // Check if file was already approved with [A]lways for this session
       if (this.sessionAllowedFiles.has(canonicalPath)) {
         return { allowed: true, isSessionCached: true };
       }
 
-      // Prompt in --filter mode
-      console.log(chalk.bold.yellow(`\n🔍 EDIT FILTER MODE: Claude requests to ${action.toUpperCase()} file: ${chalk.underline(relativeDisplay)}`));
+      // Prompt developer with color diff
+      console.log(
+        chalk.bold.yellow(`\n🔍 EDIT REVIEW (Default Safe Mode): Claude requests to ${action.toUpperCase()} file: ${chalk.underline(relativeDisplay)}`)
+      );
       if (renderDiffPrompt) {
         renderDiffPrompt();
       }
@@ -148,7 +185,8 @@ export class PermissionEngine {
       const choice = await promptQueue.askChoice(
         chalk.bold(`   Approve this ${action}? [Y]es once / [A]lways this file (session) / [N]o (default: N): `),
         ['Y', 'A', 'N'],
-        'N'
+        'N',
+        requestId
       );
 
       if (choice === 'N') {
@@ -166,15 +204,33 @@ export class PermissionEngine {
     // 3. Outside CWD - check cached external grants
     const externalGrant = this.getCachedExternalFolderGrant(canonicalPath);
     if (externalGrant === 'write' || externalGrant === 'both') {
-      // If --filter mode is enabled, still show diff for review
-      if (this.filterMode && !this.sessionAllowedFiles.has(canonicalPath)) {
-        console.log(chalk.bold.yellow(`\n🔍 EDIT FILTER MODE (External): Claude requests to ${action.toUpperCase()} file: ${canonicalPath}`));
+      if (action === 'delete') {
+        console.log(chalk.bold.red(`\n🗑️  EXTERNAL DELETE REQUEST: Claude wants to DELETE external file: ${canonicalPath}`));
+        if (renderDiffPrompt) renderDiffPrompt();
+
+        const delChoice = await promptQueue.askChoice(
+          chalk.bold.red(`   CONFIRM EXTERNAL DELETION: Delete '${canonicalPath}'? [Y]es / [N]o (default: N): `),
+          ['Y', 'N'],
+          'N',
+          requestId
+        );
+
+        if (delChoice !== 'Y') {
+          return { allowed: false, reason: `User rejected external file deletion: ${canonicalPath}` };
+        }
+        return { allowed: true };
+      }
+
+      // In safe mode (not autoApprove) and not yet session approved, show diff
+      if (!this.autoApprove && !this.sessionAllowedFiles.has(canonicalPath)) {
+        console.log(chalk.bold.yellow(`\n🔍 EXTERNAL EDIT REVIEW: Claude requests to ${action.toUpperCase()} file: ${canonicalPath}`));
         if (renderDiffPrompt) renderDiffPrompt();
 
         const choice = await promptQueue.askChoice(
           chalk.bold(`   Approve external ${action}? [Y]es once / [A]lways this file / [N]o (default: N): `),
           ['Y', 'A', 'N'],
-          'N'
+          'N',
+          requestId
         );
 
         if (choice === 'N') {
@@ -198,7 +254,8 @@ export class PermissionEngine {
     const permChoice = await promptQueue.askChoice(
       chalk.bold(`   Grant write access? [W]rite / [B]oth (Read+Write) / [N]o (default: N): `),
       ['W', 'B', 'N'],
-      'N'
+      'N',
+      requestId
     );
 
     if (permChoice === 'N') {
@@ -208,7 +265,8 @@ export class PermissionEngine {
     const scopeChoice = await promptQueue.askChoice(
       chalk.bold(`   Permission scope? [O]nce / [S]ession for this folder (default: O): `),
       ['O', 'S'],
-      'O'
+      'O',
+      requestId
     );
 
     const grantedType: AccessType = permChoice === 'B' ? 'both' : 'write';

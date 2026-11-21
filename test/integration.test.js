@@ -8,16 +8,18 @@ import { createServer } from 'node:http';
 import { WebSocketServer } from 'ws';
 import { RpcHandler } from '../agent/dist/rpcHandler.js';
 import { PermissionEngine } from '../agent/dist/security/permissions.js';
+import { promptQueue } from '../agent/dist/prompt/interactive.js';
 import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
 
-test('Key Generator: produces 10-character uppercase alphanumeric keys', () => {
+test('Key Generator: produces 10-character uppercase alphanumeric keys with entropy check', () => {
   for (let i = 0; i < 50; i++) {
     const key = generateSessionKey();
     assert.equal(key.length, 10);
     assert.equal(isValidSessionKey(key), true);
     assert.match(key, /^[A-Z0-9]{10}$/);
+    assert.ok(new Set(key).size >= 8);
   }
 
   // Check invalid formats
@@ -26,20 +28,39 @@ test('Key Generator: produces 10-character uppercase alphanumeric keys', () => {
   assert.equal(isValidSessionKey('TOOLONGA1B2C'), false);
   assert.equal(isValidSessionKey('lower12345'), false);
   assert.equal(isValidSessionKey('SPECIAL!12'), false);
+
+  // Entropy check: must reject keys with fewer than 8 distinct characters (C1)
+  assert.equal(isValidSessionKey('AAAAAAAAAA'), false);
+  assert.equal(isValidSessionKey('ABABABABAB'), false);
+  assert.equal(isValidSessionKey('AABBCCDDEE'), false); // only 5 distinct chars
 });
 
-test('Sensitive Files: correctly identifies sensitive files', () => {
+test('Sensitive Files: correctly identifies sensitive files and tokens', () => {
+  // Dotenv & credentials
   assert.equal(isSensitivePath('.env').isSensitive, true);
   assert.equal(isSensitivePath('.env.production').isSensitive, true);
   assert.equal(isSensitivePath('.env.local').isSensitive, true);
+  assert.equal(isSensitivePath('credentials.json').isSensitive, true);
+  assert.equal(isSensitivePath('secrets.yml').isSensitive, true);
+
+  // SSH & certificates
   assert.equal(isSensitivePath('id_rsa').isSensitive, true);
   assert.equal(isSensitivePath('id_ed25519').isSensitive, true);
   assert.equal(isSensitivePath('cert.pem').isSensitive, true);
   assert.equal(isSensitivePath('private.key').isSensitive, true);
-  assert.equal(isSensitivePath('/project/.git/config').isSensitive, true);
-  assert.equal(isSensitivePath('credentials.json').isSensitive, true);
+  assert.equal(isSensitivePath('keystore.jks').isSensitive, true);
 
-  // Normal files
+  // Git & developer configs (H6)
+  assert.equal(isSensitivePath('/project/.git/config').isSensitive, true);
+  assert.equal(isSensitivePath('.git-credentials').isSensitive, true);
+  assert.equal(isSensitivePath('.npmrc').isSensitive, true);
+  assert.equal(isSensitivePath('.pypirc').isSensitive, true);
+  assert.equal(isSensitivePath('.docker/config.json').isSensitive, true);
+  assert.equal(isSensitivePath('.kube/config').isSensitive, true);
+  assert.equal(isSensitivePath('main.tfstate').isSensitive, true);
+  assert.equal(isSensitivePath('vpn.ovpn').isSensitive, true);
+
+  // Normal project files
   assert.equal(isSensitivePath('index.ts').isSensitive, false);
   assert.equal(isSensitivePath('package.json').isSensitive, false);
   assert.equal(isSensitivePath('README.md').isSensitive, false);
@@ -64,7 +85,7 @@ test('Sandbox: enforces canonical path resolution and boundary checks', () => {
 test('End-to-End WebSocket Relay and Tool Execution Loopback', async () => {
   const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'mcp-e2e-test-'));
   const testPort = 3999;
-  const sessionKey = 'TESTKEY123';
+  const sessionKey = 'TESTKEY123'; // 8 distinct chars: T,E,S,K,Y,1,2,3
 
   // 1. Mock Relay WebSocket Server
   const httpServer = createServer();
@@ -104,11 +125,14 @@ test('End-to-End WebSocket Relay and Tool Execution Loopback', async () => {
   };
 
   // 2. Setup Agent & WebSocket Client
+  promptQueue.setMockResponse('Y'); // Mock user answering 'Y' to interactive prompts (like delete_file)
   const sandbox = new SandboxManager(tempDir);
-  const permissions = new PermissionEngine(sandbox, false); // Default mode (auto-approve inside CWD)
+  const permissions = new PermissionEngine(sandbox, true); // Auto-approve inside CWD for test writes
   const rpcHandler = new RpcHandler(sandbox, permissions);
 
-  const clientWs = new WebSocket(`ws://localhost:${testPort}/connect?key=${sessionKey}`);
+  const clientWs = new WebSocket(`ws://localhost:${testPort}/connect`, {
+    headers: { Authorization: `Bearer ${sessionKey}` },
+  });
 
   clientWs.on('message', async (data) => {
     const req = JSON.parse(data.toString());
@@ -179,8 +203,76 @@ test('End-to-End WebSocket Relay and Tool Execution Loopback', async () => {
     assert.match(deleteResult.content[0].text, /Successfully deleted/);
     assert.equal(fs.existsSync(path.join(tempDir, 'hello.txt')), false);
   } finally {
+    promptQueue.setMockResponse(null);
     clientWs.close();
     await new Promise((resolve) => httpServer.close(resolve));
     fs.rmSync(tempDir, { recursive: true, force: true });
+  }
+});
+
+test('Permission Engine: default safe mode prompts for write, autoApprove allows write, delete always confirms', async () => {
+  const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'mcp-perm-test-'));
+  try {
+    const sandbox = new SandboxManager(tempDir);
+    
+    // Default safe mode (autoApprove: false)
+    const defaultEngine = new PermissionEngine(sandbox, false);
+    
+    // Mock user says 'N' to write in default safe mode
+    promptQueue.setMockResponse('N');
+    const deniedWrite = await defaultEngine.checkWritePermission('test.txt', 'write');
+    assert.equal(deniedWrite.allowed, false);
+
+    // Mock user says 'Y' to write in default safe mode
+    promptQueue.setMockResponse('Y');
+    const approvedWrite = await defaultEngine.checkWritePermission('test.txt', 'write');
+    assert.equal(approvedWrite.allowed, true);
+
+    // Unrestricted mode (autoApprove: true)
+    const unrestrictedEngine = new PermissionEngine(sandbox, true);
+    promptQueue.setMockResponse(null); // No stdin needed for write
+    const autoApprovedWrite = await unrestrictedEngine.checkWritePermission('test.txt', 'write');
+    assert.equal(autoApprovedWrite.allowed, true);
+
+    // CRITICAL: delete ALWAYS prompts even in unrestricted mode!
+    promptQueue.setMockResponse('N');
+    const deniedDelete = await unrestrictedEngine.checkWritePermission('test.txt', 'delete');
+    assert.equal(deniedDelete.allowed, false);
+
+    promptQueue.setMockResponse('Y');
+    const confirmedDelete = await unrestrictedEngine.checkWritePermission('test.txt', 'delete');
+    assert.equal(confirmedDelete.allowed, true);
+  } finally {
+    promptQueue.setMockResponse(null);
+    fs.rmSync(tempDir, { recursive: true, force: true });
+  }
+});
+
+test('List Tree: validates permissions before directory enumeration', async () => {
+  const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'mcp-tree-test-'));
+  const outsideDir = fs.mkdtempSync(path.join(os.tmpdir(), 'mcp-tree-outside-'));
+  try {
+    const sandbox = new SandboxManager(tempDir);
+    const permissions = new PermissionEngine(sandbox, false);
+    const rpcHandler = new RpcHandler(sandbox, permissions);
+
+    // Denied access to outside directory
+    promptQueue.setMockResponse('N');
+    const deniedResult = await rpcHandler.handleRequest({
+      jsonrpc: '2.0',
+      id: 1,
+      method: 'tools/call',
+      params: {
+        name: 'list_tree',
+        arguments: { dir_path: outsideDir },
+      },
+    });
+
+    assert.equal(deniedResult.isError, true);
+    assert.match(deniedResult.content[0].text, /Permission Denied/);
+  } finally {
+    promptQueue.setMockResponse(null);
+    fs.rmSync(tempDir, { recursive: true, force: true });
+    fs.rmSync(outsideDir, { recursive: true, force: true });
   }
 });

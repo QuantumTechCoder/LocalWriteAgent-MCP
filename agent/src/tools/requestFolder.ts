@@ -8,7 +8,8 @@ import { AccessType, ToolResult } from '../types.js';
 export async function executeRequestFolderAccess(
   args: { folder_path: string; access_type: AccessType; reason: string },
   sandbox: SandboxManager,
-  permissions: PermissionEngine
+  permissions: PermissionEngine,
+  requestId?: string | number
 ): Promise<ToolResult> {
   const { folder_path, access_type, reason } = args;
 
@@ -43,7 +44,8 @@ export async function executeRequestFolderAccess(
   const choice = await promptQueue.askChoice(
     chalk.bold(`  Grant this access? [Y]es / [N]o (default: N): `),
     ['Y', 'N'],
-    'N'
+    'N',
+    requestId
   );
 
   if (choice !== 'Y') {
@@ -61,7 +63,8 @@ export async function executeRequestFolderAccess(
   const scopeChoice = await promptQueue.askChoice(
     chalk.bold(`  Scope of grant? [O]nce / [S]ession for all files in this folder (default: S): `),
     ['O', 'S'],
-    'S'
+    'S',
+    requestId
   );
 
   if (scopeChoice === 'S') {
