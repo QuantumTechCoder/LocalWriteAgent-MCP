@@ -1,6 +1,9 @@
 import asyncio
+import collections
+import gc
 import json
 import logging
+import os
 import re
 import time
 import uuid
@@ -9,7 +12,7 @@ from typing import Any, Dict, Optional, Tuple
 import gradio as gr
 from fastapi import FastAPI, Request, Response, WebSocket, WebSocketDisconnect
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, StreamingResponse
 
 # Hugging Face ZeroGPU keepalive import & decorator
 try:
@@ -30,6 +33,55 @@ KEY_REGEX = re.compile(r"^[A-Z0-9]{10}$")
 REQUEST_TIMEOUT_SECONDS = 45.0
 HEARTBEAT_INTERVAL_SECONDS = 25.0
 START_TIME = time.time()
+LAST_ACTIVITY_TIME = time.time()
+
+# ---------------------------------------------------------------------------
+# Zero-Knowledge Bounded Log Buffer & RAM Cleaner
+# ---------------------------------------------------------------------------
+def mask_key(key: str) -> str:
+    """Mask a 10-char session key for safe operational logging (e.g. K7****4NQ)"""
+    if len(key) == 10:
+        return f"{key[:2]}****{key[-2:]}"
+    return "****"
+
+
+class SanitizedLogBuffer:
+    """
+    In-memory bounded ring buffer for live operational logs.
+    Strict zero-knowledge policy: Never stores payloads, file paths, arguments, or diffs.
+    Caps at 100 entries max to prevent memory leakage.
+    """
+    def __init__(self, maxlen: int = 100):
+        self._buffer = collections.deque(maxlen=maxlen)
+
+    def add(self, event_type: str, message: str, meta: Optional[Dict[str, Any]] = None) -> None:
+        global LAST_ACTIVITY_TIME
+        LAST_ACTIVITY_TIME = time.time()
+
+        # Sanitize metadata to guarantee zero user data leakage
+        clean_meta = {}
+        if meta:
+            for k, v in meta.items():
+                if k in ("tool", "session_hash", "duration_ms", "status", "error_code"):
+                    clean_meta[k] = v
+
+        entry = {
+            "timestamp": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+            "type": event_type,
+            "message": message,
+            "meta": clean_meta,
+        }
+        self._buffer.append(entry)
+
+    def get_all(self) -> list:
+        return list(self._buffer)
+
+    def clear(self) -> None:
+        self._buffer.clear()
+        gc.collect()
+
+
+log_buffer = SanitizedLogBuffer(maxlen=100)
 
 # ---------------------------------------------------------------------------
 # In-Memory Session Registry
@@ -141,6 +193,7 @@ class RpcDispatcher:
 
         # Zero-knowledge: log only metadata, never args or file contents
         logger.info(f"[MCP -> Agent] Dispatching tool '{tool_name}' (reqId: {req_id}, session: {session_key})")
+        log_buffer.add("dispatch", f"Dispatched tool '{tool_name}'", {"tool": tool_name, "session_hash": mask_key(session_key)})
 
         rpc_payload = {
             "jsonrpc": "2.0",
@@ -163,6 +216,7 @@ class RpcDispatcher:
         except asyncio.TimeoutError:
             self._pending.pop(req_id, None)
             logger.warning(f"[Relay] Timeout (45s) for tool '{tool_name}' (reqId: {req_id}, session: {session_key})")
+            log_buffer.add("timeout", f"Timeout (45s) for tool '{tool_name}'", {"tool": tool_name, "status": "timeout"})
             return {
                 "isError": True,
                 "content": [
@@ -175,6 +229,7 @@ class RpcDispatcher:
         except Exception as e:
             self._pending.pop(req_id, None)
             logger.error(f"[Relay] Error sending to agent: {e}")
+            log_buffer.add("error", f"Error dispatching tool '{tool_name}'", {"tool": tool_name, "status": "error"})
             return {
                 "isError": True,
                 "content": [{"type": "text", "text": f"[Relay] Failed to forward request over tunnel: {str(e)}"}],
@@ -197,6 +252,7 @@ class RpcDispatcher:
 
         if "error" in payload:
             err = payload["error"]
+            log_buffer.add("complete", f"Tool '{tool_name}' failed with agent error", {"tool": tool_name, "status": "error", "error_code": err.get("code", -1)})
             future.set_result({
                 "isError": True,
                 "content": [{"type": "text", "text": f"[Agent Error {err.get('code', -1)}] {err.get('message', 'Unknown error')}"}],
@@ -204,6 +260,7 @@ class RpcDispatcher:
             return
 
         result = payload.get("result", {})
+        log_buffer.add("complete", f"Tool '{tool_name}' completed in {duration_ms}ms", {"tool": tool_name, "status": "success", "duration_ms": duration_ms})
         future.set_result(result)
 
     def abort_session_requests(self, session_key: str, reason: str) -> None:
@@ -329,6 +386,20 @@ app.add_middleware(
 )
 
 
+@app.on_event("startup")
+async def startup_event():
+    # Background periodic task to clean idle logs and invoke GC when zero tunnels are active
+    async def idle_cleanup_loop():
+        while True:
+            await asyncio.sleep(60.0)
+            if session_registry.count() == 0 and (time.time() - LAST_ACTIVITY_TIME) > 180.0:
+                if len(log_buffer.get_all()) > 0:
+                    log_buffer.clear()
+                    logger.info("[Memory] Cleared idle log buffer and invoked garbage collector (0 active tunnels).")
+
+    asyncio.create_task(idle_cleanup_loop())
+
+
 @app.get("/health")
 async def health_check():
     return {
@@ -336,7 +407,44 @@ async def health_check():
         "service": "LocalWriteAgent-MCP Relay",
         "active_tunnels": session_registry.count(),
         "uptime_seconds": int(time.time() - START_TIME),
+        "log_entries": len(log_buffer.get_all()),
     }
+
+
+@app.get("/logs")
+async def get_logs():
+    """
+    Public live operational log endpoint.
+    Zero-knowledge guarantee: strictly logs metadata only (no user code, no file paths, no arguments).
+    """
+    return {
+        "status": "ok",
+        "service": "LocalWriteAgent-MCP Relay",
+        "privacy": "Zero-Knowledge: Payload and codebase data are never recorded",
+        "active_tunnels": session_registry.count(),
+        "uptime_seconds": int(time.time() - START_TIME),
+        "count": len(log_buffer.get_all()),
+        "logs": log_buffer.get_all(),
+    }
+
+
+@app.get("/logs/stream")
+async def stream_logs():
+    """Live SSE stream for real-time operational logs"""
+    async def event_generator():
+        last_index = 0
+        while True:
+            all_logs = log_buffer.get_all()
+            if len(all_logs) > last_index:
+                new_items = all_logs[last_index:]
+                last_index = len(all_logs)
+                for item in new_items:
+                    yield f"data: {json.dumps(item)}\n\n"
+            elif len(all_logs) < last_index:
+                last_index = len(all_logs)
+            await asyncio.sleep(1.0)
+
+    return StreamingResponse(event_generator(), media_type="text/event-stream")
 
 
 @app.websocket("/connect")
@@ -357,6 +465,7 @@ async def websocket_tunnel(websocket: WebSocket):
         return
 
     await websocket.accept()
+    log_buffer.add("tunnel_connect", "Local agent tunnel connected", {"session_hash": mask_key(key)})
     logger.info(f"[WSS] Connected agent session '{key}' from {client_ip} (Total active: {session_registry.count()})")
 
     # Background ping task
@@ -376,8 +485,10 @@ async def websocket_tunnel(websocket: WebSocket):
             dispatcher.handle_message(data, key)
     except WebSocketDisconnect:
         logger.info(f"[WSS] Session '{key}' disconnected cleanly.")
+        log_buffer.add("tunnel_disconnect", "Local agent tunnel disconnected cleanly", {"session_hash": mask_key(key)})
     except Exception as e:
         logger.warning(f"[WSS] Session '{key}' connection error: {e}")
+        log_buffer.add("tunnel_disconnect", f"Local agent tunnel closed with error", {"session_hash": mask_key(key)})
     finally:
         ping_task.cancel()
         session_registry.unregister(key)
@@ -519,77 +630,104 @@ async def mcp_delete_handler():
 @spaces.GPU
 def check_gpu_status():
     """Dummy GPU call required by Hugging Face ZeroGPU runtime to keep container alive."""
-    return "⚡ **ZeroGPU Online**"
+    return "⚡ ZeroGPU: Online"
 
 
 def get_status_info():
     uptime = int(time.time() - START_TIME)
     tunnels = session_registry.count()
-    return f"🟢 **Relay Online** | Active Tunnels: **{tunnels}** | Uptime: **{uptime}s**"
+    return f"🟢 **Relay Active** &nbsp;|&nbsp; 🔌 Active Tunnels: **{tunnels}** &nbsp;|&nbsp; ⏱️ Uptime: **{uptime}s**"
 
 
-with gr.Blocks(title="LocalWriteAgent-MCP Relay") as demo:
-    gr.Markdown("# ⚡ LocalWriteAgent-MCP Cloud Relay")
-    gr.Markdown(
-        "Secure, zero-knowledge bridge connecting **claude.ai** (via Remote MCP) to your local file system."
+CUSTOM_CSS = """
+.gradio-container { max-width: 980px !important; margin: 0 auto; }
+.hero-box { background: linear-gradient(135deg, #1e1b4b 0%, #0f172a 100%); padding: 24px; border-radius: 12px; color: white; margin-bottom: 20px; border: 1px solid #312e81; }
+.url-card { background: #0f172a; border: 1px solid #334155; border-radius: 8px; padding: 14px 18px; margin: 8px 0; font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace; }
+"""
+
+with gr.Blocks(title="LocalWriteAgent-MCP Relay", css=CUSTOM_CSS, theme=gr.themes.Soft(primary_hue="indigo", secondary_hue="blue")) as demo:
+    gr.HTML(
+        """
+        <div class="hero-box">
+            <h1 style="margin: 0; font-size: 1.8em; font-weight: 700; color: #818cf8;">⚡ LocalWriteAgent-MCP Relay</h1>
+            <p style="margin: 6px 0 0 0; color: #cbd5e1; font-size: 1em;">
+                Production-ready, zero-knowledge bridge connecting <strong>claude.ai</strong> Remote MCP to your local file system.
+            </p>
+        </div>
+        """
     )
 
     with gr.Row():
         status_box = gr.Markdown(value=get_status_info())
-        refresh_btn = gr.Button("🔄 Refresh Status", size="sm")
+        refresh_btn = gr.Button("🔄 Refresh Status", size="sm", variant="secondary")
         refresh_btn.click(fn=get_status_info, outputs=status_box)
 
-        gpu_status_box = gr.Markdown(value="⚡ **ZeroGPU Ready**")
-        gpu_btn = gr.Button("⚡ Ping GPU", size="sm")
+        gpu_status_box = gr.Markdown(value="⚡ **ZeroGPU Online**")
+        gpu_btn = gr.Button("⚡ Ping ZeroGPU", size="sm", variant="primary")
         gpu_btn.click(fn=check_gpu_status, outputs=gpu_status_box)
 
-    # Trigger ZeroGPU check on UI load to ensure ZeroGPU supervisor registers active GPU usage
     demo.load(fn=check_gpu_status, outputs=gpu_status_box)
 
-    gr.Markdown("---")
+    gr.HTML(
+        """
+        <div style="background-color: rgba(59, 130, 246, 0.08); border-left: 4px solid #3b82f6; padding: 12px 16px; border-radius: 0 8px 8px 0; margin: 16px 0;">
+            <strong style="color: #1d4ed8;">📌 Endpoint Architecture Notice:</strong><br/>
+            <span style="font-size: 0.92em; color: #334155;">
+                Always use the direct backend domain <code>https://quantumtechcoder-claudelocalwrite-mcp.hf.space</code> for Claude and the CLI agent.
+                Accessing <code>https://huggingface.co/spaces/.../mcp</code> directly in a browser returns 404 because Hugging Face wraps spaces in an iframe web shell.
+            </span>
+        </div>
+        """
+    )
 
-    with gr.Accordion("📋 Setup Instructions for Claude.ai", open=True):
+    with gr.Accordion("🚀 Connection Endpoints & Claude.ai Configuration", open=True):
         gr.Markdown(
             """
-### 1. Add Remote MCP Connector in Claude.ai
-- Open **claude.ai** -> **Settings** -> **Developer / Connectors**
-- Click **Add Custom MCP Server**:
-  - **Server URL**: `https://quantumtechcoder-claudelocalwrite-mcp.hf.space/mcp`
-  - **Transport**: `Streamable HTTP` (or default HTTP)
+### 1. Add Custom MCP Server in Claude.ai
+Open **claude.ai** -> **Settings** -> **Developer / Connectors** -> **Add Custom MCP Server**:
+- **Server URL**: `https://quantumtechcoder-claudelocalwrite-mcp.hf.space/mcp`
+- **Transport**: `Streamable HTTP` (or default HTTP)
 
-### 2. Run Local Listener in Your Terminal
+---
+
+### 2. Connect Your Local CLI Agent
+Run in your local project directory:
 ```bash
-# In your local project directory:
+# Basic mode (auto-approves changes inside working directory)
 node agent/dist/index.js --relay wss://quantumtechcoder-claudelocalwrite-mcp.hf.space
 
-# Or with Edit Filter Mode enabled (prompts with color diff before writes):
+# Or with Edit Filter Mode (prompts with color-coded diff before writes/patches/deletes):
 node agent/dist/index.js --relay wss://quantumtechcoder-claudelocalwrite-mcp.hf.space --filter
 ```
 
-### 3. Chat with Claude
-Tell Claude:
-> *"Use session key `<YOUR_10_CHAR_KEY>` to inspect and write to my project files."*
+---
+
+### 3. Prompt Claude
+Provide your active 10-character session key to Claude:
+> *"Use session key `<YOUR_KEY>` to inspect and edit my local files."*
 """
         )
 
-    with gr.Accordion("🛠️ Available MCP Tools", open=False):
+    with gr.Accordion("🛠️ Registered MCP Tools", open=False):
         gr.Markdown(
             """
-| Tool | Description |
-| :--- | :--- |
-| `list_tree` | Lists directories and files up to depth, automatically ignoring heavy vendor folders (`node_modules`, `.git`, `dist`, etc.) |
-| `read_file` | Reads file content with optional 1-indexed line range slicing |
-| `write_file` | Creates or overwrites files (prompts with color diff in `--filter` mode) |
-| `patch_file` | Token-efficient exact search-and-replace edit for large files |
-| `delete_file` | Safely removes files with confirmation |
-| `request_folder_access` | Explicitly requests developer approval for external folders with Claude's stated reason |
+| Tool Name | Purpose | Permissions |
+| :--- | :--- | :--- |
+| `list_tree` | Lists directories & files (skipping `node_modules`, `.git`, `dist`, etc.) | Auto inside & outside CWD |
+| `read_file` | Reads file content with optional line-range slicing | Auto inside CWD; prompt outside |
+| `write_file` | Creates or overwrites files (creates parent directories) | Auto in default; diff in `--filter` |
+| `patch_file` | Token-efficient exact string search-and-replace | Auto in default; diff in `--filter` |
+| `delete_file` | Permanently deletes a file | Auto in default; confirm in `--filter` |
+| `request_folder_access`| Explicit prompt for external folders with Claude's stated reason | Interactive developer prompt |
 """
         )
 
-    gr.Markdown(
-        "<div style='text-align: center; color: #888; font-size: 0.9em; margin-top: 20px;'>"
-        "🔒 Zero-Knowledge Pass-Through: Payloads and file contents are never stored or logged on this server."
-        "</div>"
+    gr.HTML(
+        """
+        <div style="text-align: center; color: #64748b; font-size: 0.85em; margin-top: 24px; padding-top: 12px; border-top: 1px solid #e2e8f0;">
+            🔒 <strong>Zero-Knowledge Relay:</strong> File contents and code payloads are never logged or stored on this server.
+        </div>
+        """
     )
 
 # Mount Gradio onto the FastAPI app

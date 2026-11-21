@@ -1,15 +1,18 @@
 {
   "name": "localwriteagent-mcp",
   "version": "1.0.0",
-  "description": "Production-ready MCP-ListenerAgent system connecting claude.ai to local file system via Hugging Face Gradio relay",
+  "description": "Production-ready MCP-ListenerAgent system connecting claude.ai to local file system via secure relay",
   "private": true,
   "type": "module",
   "workspaces": [
-    "agent"
+    "agent",
+    "web"
   ],
   "scripts": {
-    "build": "npm run build --workspace=agent",
+    "build": "npm run build --workspaces",
     "build:agent": "npm run build --workspace=agent",
+    "build:web": "npm run build --workspace=web",
+    "dev:web": "npm run dev --workspace=web",
     "start:relay": "python relay/app.py",
     "start:agent": "npm run start --workspace=agent",
     "test": "node --test test/**/*.test.js"
@@ -18,12 +21,13 @@
     "mcp",
     "claude",
     "modelcontextprotocol",
+    "remote-mcp",
     "relay",
     "websocket",
-    "remote-mcp",
-    "huggingface",
-    "gradio",
-    "agent"
+    "developer-tools",
+    "filesystem",
+    "ai-agent",
+    "sandboxing"
   ],
   "author": "LocalWriteAgent Team",
   "license": "MIT"
