@@ -3,13 +3,9 @@ import assert from 'node:assert/strict';
 import { generateSessionKey, isValidSessionKey } from '../agent/dist/keygen.js';
 import { isSensitivePath } from '../agent/dist/security/sensitive.js';
 import { SandboxManager } from '../agent/dist/security/sandbox.js';
-import { SessionRegistry, sessionRegistry } from '../relay/dist/registry.js';
-import { RateLimiter } from '../relay/dist/rateLimiter.js';
 import { WebSocket } from 'ws';
 import { createServer } from 'node:http';
 import { WebSocketServer } from 'ws';
-import express from 'express';
-import { rpcDispatcher } from '../relay/dist/dispatcher.js';
 import { RpcHandler } from '../agent/dist/rpcHandler.js';
 import { PermissionEngine } from '../agent/dist/security/permissions.js';
 import fs from 'node:fs';
@@ -65,83 +61,47 @@ test('Sandbox: enforces canonical path resolution and boundary checks', () => {
   }
 });
 
-test('Relay Session Registry: registers and prevents duplicate keys', () => {
-  const registry = new SessionRegistry();
-  const mockWs1 = {};
-  const mockWs2 = {};
-
-  const res1 = registry.register('A1B2C3D4E5', mockWs1, '127.0.0.1');
-  assert.equal(res1.success, true);
-  assert.equal(registry.has('A1B2C3D4E5'), true);
-  assert.equal(registry.count(), 1);
-
-  // Attempt duplicate key
-  const res2 = registry.register('A1B2C3D4E5', mockWs2, '127.0.0.1');
-  assert.equal(res2.success, false);
-  assert.match(res2.reason || '', /already in use/i);
-
-  // Attempt invalid key
-  const res3 = registry.register('invalid-key', mockWs2, '127.0.0.1');
-  assert.equal(res3.success, false);
-
-  // Unregister
-  registry.unregister('A1B2C3D4E5');
-  assert.equal(registry.has('A1B2C3D4E5'), false);
-  assert.equal(registry.count(), 0);
-});
-
-test('Relay Rate Limiter: blocks IP after max failed attempts', () => {
-  const limiter = new RateLimiter();
-  const testIp = '192.168.1.100';
-
-  assert.equal(limiter.isBlocked(testIp), false);
-
-  // Record 19 failed attempts
-  for (let i = 0; i < 19; i++) {
-    const res = limiter.recordFailedAttempt(testIp);
-    assert.equal(res.blocked, false);
-    assert.equal(limiter.isBlocked(testIp), false);
-  }
-
-  // 20th failed attempt blocks the IP
-  const finalAttempt = limiter.recordFailedAttempt(testIp);
-  assert.equal(finalAttempt.blocked, true);
-  assert.equal(limiter.isBlocked(testIp), true);
-
-  // Reset clears the block
-  limiter.reset(testIp);
-  assert.equal(limiter.isBlocked(testIp), false);
-});
-
 test('End-to-End WebSocket Relay and Tool Execution Loopback', async () => {
   const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'mcp-e2e-test-'));
   const testPort = 3999;
   const sessionKey = 'TESTKEY123';
 
-  // 1. Setup Relay Server
-  const app = express();
-  const httpServer = createServer(app);
+  // 1. Mock Relay WebSocket Server
+  const httpServer = createServer();
   const wss = new WebSocketServer({ noServer: true });
-  const registry = sessionRegistry;
-  const dispatcher = rpcDispatcher;
+  let activeSocket = null;
+  const pendingRequests = new Map();
 
   httpServer.on('upgrade', (req, socket, head) => {
     wss.handleUpgrade(req, socket, head, (ws) => {
-      wss.emit('connection', ws, req);
-    });
-  });
-
-  wss.on('connection', (ws, req) => {
-    const urlObj = new URL(req.url || '', `http://${req.headers.host || 'localhost'}`);
-    const key = urlObj.searchParams.get('key')?.toUpperCase() || '';
-    registry.register(key, ws, '127.0.0.1');
-
-    ws.on('message', (data) => {
-      dispatcher.handleMessage(data.toString(), key);
+      activeSocket = ws;
+      ws.on('message', (data) => {
+        const payload = JSON.parse(data.toString());
+        if (payload.id && pendingRequests.has(payload.id)) {
+          const resolver = pendingRequests.get(payload.id);
+          pendingRequests.delete(payload.id);
+          resolver(payload.result);
+        }
+      });
     });
   });
 
   await new Promise((resolve) => httpServer.listen(testPort, resolve));
+
+  const dispatchTool = (toolName, args) => {
+    const id = 'req-' + Math.random().toString(36).substring(2);
+    return new Promise((resolve) => {
+      pendingRequests.set(id, resolve);
+      activeSocket.send(
+        JSON.stringify({
+          jsonrpc: '2.0',
+          id,
+          method: 'tools/call',
+          params: { name: toolName, arguments: args },
+        })
+      );
+    });
+  };
 
   // 2. Setup Agent & WebSocket Client
   const sandbox = new SandboxManager(tempDir);
@@ -162,7 +122,7 @@ test('End-to-End WebSocket Relay and Tool Execution Loopback', async () => {
 
   try {
     // 3. Test write_file tool over the tunnel
-    const writeResult = await dispatcher.dispatchTool(sessionKey, 'write_file', {
+    const writeResult = await dispatchTool('write_file', {
       session_key: sessionKey,
       file_path: 'hello.txt',
       content: 'Hello MCP World!\nLine 2',
@@ -176,7 +136,7 @@ test('End-to-End WebSocket Relay and Tool Execution Loopback', async () => {
     assert.equal(onDiskContent, 'Hello MCP World!\nLine 2');
 
     // 4. Test read_file tool with line range
-    const readResult = await dispatcher.dispatchTool(sessionKey, 'read_file', {
+    const readResult = await dispatchTool('read_file', {
       session_key: sessionKey,
       file_path: 'hello.txt',
       start_line: 1,
@@ -187,7 +147,7 @@ test('End-to-End WebSocket Relay and Tool Execution Loopback', async () => {
     assert.match(readResult.content[0].text, /Hello MCP World!/);
 
     // 5. Test patch_file tool
-    const patchResult = await dispatcher.dispatchTool(sessionKey, 'patch_file', {
+    const patchResult = await dispatchTool('patch_file', {
       session_key: sessionKey,
       file_path: 'hello.txt',
       target_text: 'Hello MCP World!',
@@ -201,7 +161,7 @@ test('End-to-End WebSocket Relay and Tool Execution Loopback', async () => {
     assert.equal(patchedDiskContent, 'Patched Content Here!\nLine 2');
 
     // 6. Test list_tree tool
-    const listResult = await dispatcher.dispatchTool(sessionKey, 'list_tree', {
+    const listResult = await dispatchTool('list_tree', {
       session_key: sessionKey,
       dir_path: '.',
     });
@@ -210,7 +170,7 @@ test('End-to-End WebSocket Relay and Tool Execution Loopback', async () => {
     assert.match(listResult.content[0].text, /hello\.txt/);
 
     // 7. Test delete_file tool
-    const deleteResult = await dispatcher.dispatchTool(sessionKey, 'delete_file', {
+    const deleteResult = await dispatchTool('delete_file', {
       session_key: sessionKey,
       file_path: 'hello.txt',
     });

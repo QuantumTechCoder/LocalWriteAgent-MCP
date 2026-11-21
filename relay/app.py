@@ -1,0 +1,576 @@
+import asyncio
+import json
+import logging
+import re
+import time
+import uuid
+from typing import Any, Dict, Optional, Tuple
+
+import gradio as gr
+from fastapi import FastAPI, Request, Response, WebSocket, WebSocketDisconnect
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
+
+# Configure logging (Zero-knowledge: never log file contents or tool arguments)
+logging.basicConfig(level=logging.INFO, format="%(asctime)s [%(levelname)s] %(message)s")
+logger = logging.getLogger("LocalWriteAgent-Relay")
+
+KEY_REGEX = re.compile(r"^[A-Z0-9]{10}$")
+REQUEST_TIMEOUT_SECONDS = 45.0
+HEARTBEAT_INTERVAL_SECONDS = 25.0
+START_TIME = time.time()
+
+# ---------------------------------------------------------------------------
+# In-Memory Session Registry
+# ---------------------------------------------------------------------------
+class SessionRegistry:
+    def __init__(self):
+        self._sessions: Dict[str, WebSocket] = {}
+        self._metadata: Dict[str, Dict[str, Any]] = {}
+
+    def is_valid_key(self, key: str) -> bool:
+        return bool(KEY_REGEX.match(key))
+
+    def register(self, key: str, ws: WebSocket, remote_ip: str) -> Tuple[bool, str]:
+        if not self.is_valid_key(key):
+            return False, "Invalid key format. Must be 10 uppercase alphanumeric characters."
+        if key in self._sessions:
+            return False, "Session key already in use by another active connection."
+
+        self._sessions[key] = ws
+        self._metadata[key] = {
+            "connected_at": time.time(),
+            "remote_ip": remote_ip,
+            "last_active": time.time(),
+        }
+        return True, ""
+
+    def unregister(self, key: str) -> None:
+        self._sessions.pop(key, None)
+        self._metadata.pop(key, None)
+
+    def get(self, key: str) -> Optional[WebSocket]:
+        return self._sessions.get(key)
+
+    def has(self, key: str) -> bool:
+        return key in self._sessions
+
+    def count(self) -> int:
+        return len(self._sessions)
+
+    def get_all_keys(self) -> list:
+        return list(self._sessions.keys())
+
+
+session_registry = SessionRegistry()
+
+# ---------------------------------------------------------------------------
+# Rate Limiter (Brute-Force Protection for Invalid Session Keys)
+# ---------------------------------------------------------------------------
+class RateLimiter:
+    def __init__(self, max_attempts: int = 20, window_seconds: float = 300.0):
+        self.max_attempts = max_attempts
+        self.window_seconds = window_seconds
+        self._attempts: Dict[str, list] = {}
+        self._blocked_until: Dict[str, float] = {}
+
+    def is_blocked(self, ip: str) -> bool:
+        now = time.time()
+        blocked = self._blocked_until.get(ip, 0.0)
+        if blocked > now:
+            return True
+        # Clean expired
+        if ip in self._attempts:
+            self._attempts[ip] = [t for t in self._attempts[ip] if now - t < self.window_seconds]
+            if not self._attempts[ip]:
+                del self._attempts[ip]
+        return False
+
+    def record_failed(self, ip: str) -> bool:
+        now = time.time()
+        if ip not in self._attempts:
+            self._attempts[ip] = []
+        self._attempts[ip] = [t for t in self._attempts[ip] if now - t < self.window_seconds]
+        self._attempts[ip].append(now)
+
+        if len(self._attempts[ip]) >= self.max_attempts:
+            self._blocked_until[ip] = now + self.window_seconds
+            return True
+        return False
+
+    def reset(self, ip: str) -> None:
+        self._attempts.pop(ip, None)
+        self._blocked_until.pop(ip, None)
+
+
+rate_limiter = RateLimiter()
+
+# ---------------------------------------------------------------------------
+# In-Memory RPC Dispatcher
+# ---------------------------------------------------------------------------
+class RpcDispatcher:
+    def __init__(self):
+        self._pending: Dict[str, Tuple[asyncio.Future, str, str, float]] = {}
+
+    async def dispatch_tool(self, session_key: str, tool_name: str, args: Dict[str, Any]) -> Dict[str, Any]:
+        ws = session_registry.get(session_key)
+        if not ws:
+            return {
+                "isError": True,
+                "content": [
+                    {
+                        "type": "text",
+                        "text": f"[Relay] No active local agent connected with session key '{session_key}'. Please ensure your local CLI agent is running.",
+                    }
+                ],
+            }
+
+        req_id = str(uuid.uuid4())
+        start_time = time.time()
+
+        # Zero-knowledge: log only metadata, never args or file contents
+        logger.info(f"[MCP -> Agent] Dispatching tool '{tool_name}' (reqId: {req_id}, session: {session_key})")
+
+        rpc_payload = {
+            "jsonrpc": "2.0",
+            "id": req_id,
+            "method": "tools/call",
+            "params": {
+                "name": tool_name,
+                "arguments": args,
+            },
+        }
+
+        loop = asyncio.get_running_loop()
+        future = loop.create_future()
+        self._pending[req_id] = (future, session_key, tool_name, start_time)
+
+        try:
+            await ws.send_text(json.dumps(rpc_payload))
+            result = await asyncio.wait_for(future, timeout=REQUEST_TIMEOUT_SECONDS)
+            return result
+        except asyncio.TimeoutError:
+            self._pending.pop(req_id, None)
+            logger.warning(f"[Relay] Timeout (45s) for tool '{tool_name}' (reqId: {req_id}, session: {session_key})")
+            return {
+                "isError": True,
+                "content": [
+                    {
+                        "type": "text",
+                        "text": f"[Relay] Request timed out waiting for local agent response (45s). If an interactive diff prompt appeared in your terminal, it was not answered in time.",
+                    }
+                ],
+            }
+        except Exception as e:
+            self._pending.pop(req_id, None)
+            logger.error(f"[Relay] Error sending to agent: {e}")
+            return {
+                "isError": True,
+                "content": [{"type": "text", "text": f"[Relay] Failed to forward request over tunnel: {str(e)}"}],
+            }
+
+    def handle_message(self, data: str, session_key: str) -> None:
+        try:
+            payload = json.loads(data)
+        except Exception:
+            logger.warning(f"[Relay] Invalid JSON received from session '{session_key}'")
+            return
+
+        req_id = str(payload.get("id"))
+        if req_id not in self._pending:
+            return
+
+        future, s_key, tool_name, start_time = self._pending.pop(req_id)
+        duration_ms = int((time.time() - start_time) * 1000)
+        logger.info(f"[Agent -> MCP] Received result for '{tool_name}' in {duration_ms}ms (reqId: {req_id})")
+
+        if "error" in payload:
+            err = payload["error"]
+            future.set_result({
+                "isError": True,
+                "content": [{"type": "text", "text": f"[Agent Error {err.get('code', -1)}] {err.get('message', 'Unknown error')}"}],
+            })
+            return
+
+        result = payload.get("result", {})
+        future.set_result(result)
+
+    def abort_session_requests(self, session_key: str, reason: str) -> None:
+        for req_id in list(self._pending.keys()):
+            future, s_key, tool_name, _ = self._pending[req_id]
+            if s_key == session_key:
+                del self._pending[req_id]
+                if not future.done():
+                    future.set_result({
+                        "isError": True,
+                        "content": [{"type": "text", "text": f"[Relay] Local agent disconnected while processing '{tool_name}' ({reason})."}],
+                    })
+
+
+dispatcher = RpcDispatcher()
+
+# ---------------------------------------------------------------------------
+# MCP Tool Definitions (JSON-Schema)
+# ---------------------------------------------------------------------------
+MCP_TOOLS = [
+    {
+        "name": "list_tree",
+        "description": "List files and folders in a directory tree up to max_depth. Automatically excludes vendor/build folders (node_modules, .git, dist, etc.). Works inside CWD and allows safe inspection outside CWD.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "session_key": {
+                    "type": "string",
+                    "description": "The 10-character alphanumeric session key displayed by your local mcp-listener CLI agent",
+                },
+                "dir_path": {
+                    "type": "string",
+                    "description": "Relative path within CWD (or absolute path) to list. Defaults to '.'",
+                },
+                "max_depth": {
+                    "type": "integer",
+                    "description": "Maximum folder traversal depth (default: 3)",
+                },
+            },
+            "required": ["session_key"],
+        },
+    },
+    {
+        "name": "read_file",
+        "description": "Read the text contents of a file. Supports optional 1-indexed start_line and end_line range. Auto-approved inside CWD; prompts user for permission outside CWD. Sensitive files (.env, *.pem, id_rsa) always prompt for approval.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "session_key": {"type": "string", "description": "10-character session key from local agent"},
+                "file_path": {"type": "string", "description": "Relative or absolute path of the file to read"},
+                "start_line": {"type": "integer", "description": "Optional 1-based start line number (inclusive)"},
+                "end_line": {"type": "integer", "description": "Optional 1-based end line number (inclusive)"},
+            },
+            "required": ["session_key", "file_path"],
+        },
+    },
+    {
+        "name": "write_file",
+        "description": "Create or overwrite a file with specified content. Creates parent directories if needed. Inside CWD in default mode it auto-approves; in --filter mode prompts with a color diff before writing.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "session_key": {"type": "string", "description": "10-character session key from local agent"},
+                "file_path": {"type": "string", "description": "Path of file to write"},
+                "content": {"type": "string", "description": "Full text content to write"},
+            },
+            "required": ["session_key", "file_path", "content"],
+        },
+    },
+    {
+        "name": "patch_file",
+        "description": "Token-efficient search-and-replace edit for large files. Replaces the single exact occurrence of target_text with replacement_text. In --filter mode, prompts with a contextual diff before applying.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "session_key": {"type": "string", "description": "10-character session key from local agent"},
+                "file_path": {"type": "string", "description": "Path of file to patch"},
+                "target_text": {"type": "string", "description": "Exact text to find and replace (must match uniquely)"},
+                "replacement_text": {"type": "string", "description": "New content to insert"},
+            },
+            "required": ["session_key", "file_path", "target_text", "replacement_text"],
+        },
+    },
+    {
+        "name": "delete_file",
+        "description": "Delete a file from the file system. In --filter mode prompts for confirmation before deletion. Outside CWD requires approved write permission.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "session_key": {"type": "string", "description": "10-character session key from local agent"},
+                "file_path": {"type": "string", "description": "Path of file to delete"},
+            },
+            "required": ["session_key", "file_path"],
+        },
+    },
+    {
+        "name": "request_folder_access",
+        "description": "Explicitly request the developer to grant read, write, or both access to a folder outside the current working directory, presenting a reason to the user in their terminal.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "session_key": {"type": "string", "description": "10-character session key from local agent"},
+                "folder_path": {"type": "string", "description": "External folder path to access"},
+                "access_type": {"type": "string", "enum": ["read", "write", "both"], "description": "read, write, or both"},
+                "reason": {"type": "string", "description": "Clear explanation shown to developer"},
+            },
+            "required": ["session_key", "folder_path", "access_type", "reason"],
+        },
+    },
+]
+
+# ---------------------------------------------------------------------------
+# FastAPI Application & Routes
+# ---------------------------------------------------------------------------
+app = FastAPI(title="LocalWriteAgent-MCP Relay")
+
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=["*"],
+    allow_credentials=True,
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
+
+
+@app.get("/health")
+async def health_check():
+    return {
+        "status": "ok",
+        "service": "LocalWriteAgent-MCP Relay",
+        "active_tunnels": session_registry.count(),
+        "uptime_seconds": int(time.time() - START_TIME),
+    }
+
+
+@app.websocket("/connect")
+async def websocket_tunnel(websocket: WebSocket):
+    query_params = dict(websocket.query_params)
+    key = query_params.get("key", "").upper()
+    client_ip = websocket.client.host if websocket.client else "unknown"
+
+    if not session_registry.is_valid_key(key):
+        logger.warning(f"[WSS] Rejected connection with invalid key: '{key}' from {client_ip}")
+        await websocket.close(code=4000, reason="Invalid key format. Must be 10 uppercase alphanumeric characters.")
+        return
+
+    success, reason = session_registry.register(key, websocket, client_ip)
+    if not success:
+        logger.warning(f"[WSS] Rejected duplicate key: '{key}' from {client_ip}")
+        await websocket.close(code=4009, reason=reason)
+        return
+
+    await websocket.accept()
+    logger.info(f"[WSS] Connected agent session '{key}' from {client_ip} (Total active: {session_registry.count()})")
+
+    # Background ping task
+    async def ping_loop():
+        try:
+            while True:
+                await asyncio.sleep(HEARTBEAT_INTERVAL_SECONDS)
+                await websocket.send_text(json.dumps({"jsonrpc": "2.0", "method": "ping"}))
+        except Exception:
+            pass
+
+    ping_task = asyncio.create_task(ping_loop())
+
+    try:
+        while True:
+            data = await websocket.receive_text()
+            dispatcher.handle_message(data, key)
+    except WebSocketDisconnect:
+        logger.info(f"[WSS] Session '{key}' disconnected cleanly.")
+    except Exception as e:
+        logger.warning(f"[WSS] Session '{key}' connection error: {e}")
+    finally:
+        ping_task.cancel()
+        session_registry.unregister(key)
+        dispatcher.abortSessionRequests(key, "Tunnel closed") if hasattr(dispatcher, 'abortSessionRequests') else dispatcher.abort_session_requests(key, "Tunnel closed")
+        logger.info(f"[WSS] Session '{key}' cleaned up. Remaining active: {session_registry.count()}")
+
+
+@app.post("/mcp")
+async def mcp_post_handler(request: Request):
+    client_ip = request.client.host if request.client else "unknown"
+
+    try:
+        body = await request.json()
+    except Exception:
+        return JSONResponse(
+            status_code=400,
+            content={"jsonrpc": "2.0", "error": {"code": -32700, "message": "Parse error"}, "id": None},
+        )
+
+    method = body.get("method")
+    req_id = body.get("id")
+
+    # 1. initialize
+    if method == "initialize":
+        session_id = str(uuid.uuid4())
+        return JSONResponse(
+            content={
+                "jsonrpc": "2.0",
+                "id": req_id,
+                "result": {
+                    "protocolVersion": "2024-11-05",
+                    "capabilities": {
+                        "tools": {"listChanged": False},
+                    },
+                    "serverInfo": {
+                        "name": "LocalWriteAgent-MCP",
+                        "version": "1.0.0",
+                    },
+                },
+            },
+            headers={"mcp-session-id": session_id},
+        )
+
+    # 2. notifications/initialized
+    if method == "notifications/initialized":
+        return Response(status_code=200)
+
+    # 3. tools/list
+    if method == "tools/list":
+        return JSONResponse(
+            content={
+                "jsonrpc": "2.0",
+                "id": req_id,
+                "result": {
+                    "tools": MCP_TOOLS,
+                },
+            }
+        )
+
+    # 4. tools/call
+    if method == "tools/call":
+        params = body.get("params", {})
+        tool_name = params.get("name", "")
+        args = params.get("arguments", {})
+        session_key = str(args.get("session_key", "")).upper()
+
+        if rate_limiter.is_blocked(client_ip):
+            return JSONResponse(
+                content={
+                    "jsonrpc": "2.0",
+                    "id": req_id,
+                    "result": {
+                        "isError": True,
+                        "content": [{"type": "text", "text": "[Relay Rate Limited] Too many invalid session attempts. Please wait 5 minutes."}],
+                    },
+                }
+            )
+
+        if not session_registry.has(session_key):
+            blocked = rate_limiter.record_failed(client_ip)
+            block_msg = " Your IP is now temporarily rate-limited." if blocked else ""
+            return JSONResponse(
+                content={
+                    "jsonrpc": "2.0",
+                    "id": req_id,
+                    "result": {
+                        "isError": True,
+                        "content": [
+                            {
+                                "type": "text",
+                                "text": f"[Relay] No active local agent connected with session key '{session_key}'.{block_msg} Please ensure your local CLI listener is running.",
+                            }
+                        ],
+                    },
+                }
+            )
+
+        rate_limiter.reset(client_ip)
+        tool_result = await dispatcher.dispatch_tool(session_key, tool_name, args)
+
+        return JSONResponse(
+            content={
+                "jsonrpc": "2.0",
+                "id": req_id,
+                "result": tool_result,
+            }
+        )
+
+    # Unknown method
+    return JSONResponse(
+        content={
+            "jsonrpc": "2.0",
+            "id": req_id,
+            "error": {"code": -32601, "message": f"Method not found: {method}"},
+        }
+    )
+
+
+@app.get("/mcp")
+async def mcp_get_handler():
+    return JSONResponse(
+        content={
+            "status": "ready",
+            "transport": "Streamable HTTP / SSE",
+            "endpoint": "/mcp",
+            "active_tunnels": session_registry.count(),
+        }
+    )
+
+
+@app.delete("/mcp")
+async def mcp_delete_handler():
+    return JSONResponse(content={"status": "session terminated"})
+
+
+# ---------------------------------------------------------------------------
+# Gradio UI Dashboard
+# ---------------------------------------------------------------------------
+def get_status_info():
+    uptime = int(time.time() - START_TIME)
+    tunnels = session_registry.count()
+    return f"🟢 **Relay Online** | Active Tunnels: **{tunnels}** | Uptime: **{uptime}s**"
+
+
+with gr.Blocks(title="LocalWriteAgent-MCP Relay") as demo:
+    gr.Markdown("# ⚡ LocalWriteAgent-MCP Cloud Relay")
+    gr.Markdown(
+        "Secure, zero-knowledge bridge connecting **claude.ai** (via Remote MCP) to your local file system."
+    )
+
+    with gr.Row():
+        status_box = gr.Markdown(value=get_status_info())
+        refresh_btn = gr.Button("🔄 Refresh Status", size="sm")
+        refresh_btn.click(fn=get_status_info, outputs=status_box)
+
+    gr.Markdown("---")
+
+    with gr.Accordion("📋 Setup Instructions for Claude.ai", open=True):
+        gr.Markdown(
+            """
+### 1. Add Remote MCP Connector in Claude.ai
+- Open **claude.ai** -> **Settings** -> **Developer / Connectors**
+- Click **Add Custom MCP Server**:
+  - **Server URL**: `https://quantumtechcoder-claudelocalwrite-mcp.hf.space/mcp`
+  - **Transport**: `Streamable HTTP` (or default HTTP)
+
+### 2. Run Local Listener in Your Terminal
+```bash
+# In your local project directory:
+node agent/dist/index.js --relay wss://quantumtechcoder-claudelocalwrite-mcp.hf.space
+
+# Or with Edit Filter Mode enabled (prompts with color diff before writes):
+node agent/dist/index.js --relay wss://quantumtechcoder-claudelocalwrite-mcp.hf.space --filter
+```
+
+### 3. Chat with Claude
+Tell Claude:
+> *"Use session key `<YOUR_10_CHAR_KEY>` to inspect and write to my project files."*
+"""
+        )
+
+    with gr.Accordion("🛠️ Available MCP Tools", open=False):
+        gr.Markdown(
+            """
+| Tool | Description |
+| :--- | :--- |
+| `list_tree` | Lists directories and files up to depth, automatically ignoring heavy vendor folders (`node_modules`, `.git`, `dist`, etc.) |
+| `read_file` | Reads file content with optional 1-indexed line range slicing |
+| `write_file` | Creates or overwrites files (prompts with color diff in `--filter` mode) |
+| `patch_file` | Token-efficient exact search-and-replace edit for large files |
+| `delete_file` | Safely removes files with confirmation |
+| `request_folder_access` | Explicitly requests developer approval for external folders with Claude's stated reason |
+"""
+        )
+
+    gr.Markdown(
+        "<div style='text-align: center; color: #888; font-size: 0.9em; margin-top: 20px;'>"
+        "🔒 Zero-Knowledge Pass-Through: Payloads and file contents are never stored or logged on this server."
+        "</div>"
+    )
+
+# Mount Gradio onto the FastAPI app
+app = gr.mount_gradio_app(app, demo, path="/")
+
+if __name__ == "__main__":
+    import uvicorn
+    uvicorn.run(app, host="0.0.0.0", port=7860)

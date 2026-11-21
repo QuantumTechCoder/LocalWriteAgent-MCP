@@ -1,0 +1,44 @@
+name: Sync Relay to Hugging Face Space
+
+on:
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+
+jobs:
+  sync-to-hf:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout GitHub Repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Push relay to Hugging Face Space
+        env:
+          HF_TOKEN: ${{ secrets.HF_TOKEN }}
+        run: |
+          git config --global user.email "bot@quantumtechcoder.com"
+          git config --global user.name "GitHub Actions"
+
+          echo "Cloning Hugging Face Space repository..."
+          git clone https://QuantumTechCoder:$HF_TOKEN@huggingface.co/spaces/QuantumTechCoder/ClaudeLocalWrite-MCP hf_space
+
+          echo "Syncing relay contents..."
+          # Remove existing files in HF space (except .git)
+          find hf_space -mindepth 1 -not -path 'hf_space/.git*' -delete
+
+          # Copy relay folder contents directly to HF space root
+          cp -r relay/* hf_space/
+
+          cd hf_space
+          git add -A
+
+          if git diff --staged --quiet; then
+            echo "No changes detected. Hugging Face Space is already up to date."
+          else
+            git commit -m "sync: relay updated from commit ${{ github.sha }}"
+            git push https://QuantumTechCoder:$HF_TOKEN@huggingface.co/spaces/QuantumTechCoder/ClaudeLocalWrite-MCP main
+            echo "Successfully pushed updates to Hugging Face Space!"
+          fi
