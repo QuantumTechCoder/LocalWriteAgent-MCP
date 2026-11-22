@@ -1,17 +1,41 @@
 {
   "name": "mcp-listener",
   "version": "1.0.0",
-  "description": "Local CLI Listener for LocalWriteAgent-MCP with strict sandboxing and interactive diff filtering",
+  "description": "Local CLI listener for LocalWriteAgent-MCP connecting Claude.ai to local files with diff review and sandboxing",
   "type": "module",
   "main": "dist/index.js",
   "bin": {
-    "mcp-listener": "./dist/index.js"
+    "mcp-listener": "./dist/index.js",
+    "localwriteagent": "./dist/index.js"
   },
+  "files": [
+    "dist"
+  ],
   "scripts": {
     "build": "tsc",
+    "prepublishOnly": "tsc",
     "start": "node dist/index.js",
     "dev": "tsc -w"
   },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/QuantumTechCoder/LocalWriteAgent-MCP.git",
+    "directory": "agent"
+  },
+  "keywords": [
+    "mcp",
+    "claude",
+    "model-context-protocol",
+    "remote-mcp",
+    "local-write-agent",
+    "ai-agent"
+  ],
+  "author": "QuantumTechCoder",
+  "license": "MIT",
+  "bugs": {
+    "url": "https://github.com/QuantumTechCoder/LocalWriteAgent-MCP/issues"
+  },
+  "homepage": "https://github.com/QuantumTechCoder/LocalWriteAgent-MCP#readme",
   "dependencies": {
     "chalk": "^5.4.1",
     "commander": "^13.1.0",
