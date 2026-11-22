@@ -849,10 +849,10 @@ Open **claude.ai** -> **Settings** -> **Developer / Connectors** -> **Add Custom
 Run in your local project directory:
 ```bash
 # Default Safe Mode (prompts with color-coded diff before writes/patches, confirms deletes):
-node agent/dist/index.js --relay wss://quantumtechcoder-claudelocalwrite-mcp.hf.space
+npx localwriteagent
 
 # Or Unrestricted Mode (auto-approves writes/patches inside working directory; deletes still confirm):
-node agent/dist/index.js --relay wss://quantumtechcoder-claudelocalwrite-mcp.hf.space --yes
+npx localwriteagent --yes
 ```
 
 ---

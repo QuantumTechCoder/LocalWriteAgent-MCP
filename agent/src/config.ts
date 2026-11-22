@@ -4,7 +4,7 @@ import { CliOptions } from './types.js';
 
 export function parseCliArgs(): CliOptions {
   program
-    .name('mcp-listener')
+    .name('localwriteagent')
     .description('Local CLI listener for LocalWriteAgent-MCP with strict sandboxing and interactive diff review')
     .version('1.0.0')
     .option('-d, --dir <path>', 'Base working directory to allow local file access', process.cwd())

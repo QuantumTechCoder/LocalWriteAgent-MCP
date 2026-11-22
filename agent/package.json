@@ -1,12 +1,12 @@
 {
-  "name": "mcp-listener",
+  "name": "localwriteagent",
   "version": "1.0.0",
-  "description": "Local CLI listener for LocalWriteAgent-MCP connecting Claude.ai to local files with diff review and sandboxing",
+  "description": "Secure, zero-knowledge local filesystem agent for Claude.ai via Remote MCP",
   "type": "module",
   "main": "dist/index.js",
   "bin": {
-    "mcp-listener": "dist/index.js",
-    "localwriteagent": "dist/index.js"
+    "localwriteagent": "dist/index.js",
+    "mcp-listener": "dist/index.js"
   },
   "files": [
     "dist"
@@ -23,12 +23,15 @@
     "directory": "agent"
   },
   "keywords": [
+    "localwriteagent",
     "mcp",
     "claude",
     "model-context-protocol",
     "remote-mcp",
-    "local-write-agent",
-    "ai-agent"
+    "filesystem",
+    "diff-review",
+    "ai-agent",
+    "sandboxing"
   ],
   "author": "QuantumTechCoder",
   "license": "MIT",
