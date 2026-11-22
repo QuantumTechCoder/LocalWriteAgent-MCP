@@ -5,8 +5,8 @@
   "type": "module",
   "main": "dist/index.js",
   "bin": {
-    "mcp-listener": "./dist/index.js",
-    "localwriteagent": "./dist/index.js"
+    "mcp-listener": "dist/index.js",
+    "localwriteagent": "dist/index.js"
   },
   "files": [
     "dist"
