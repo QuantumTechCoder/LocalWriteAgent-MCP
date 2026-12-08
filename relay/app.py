@@ -436,6 +436,10 @@ MCP_TOOLS = [
     },
 ]
 
+MCP_TOOLS_SHA256 = hashlib.sha256(
+    json.dumps(MCP_TOOLS, sort_keys=True, separators=(",", ":")).encode("utf-8")
+).hexdigest()
+
 # ---------------------------------------------------------------------------
 # MCP Session Storage (Streamable HTTP spec compliance) (H5)
 # ---------------------------------------------------------------------------
@@ -589,6 +593,19 @@ async def websocket_tunnel(websocket: WebSocket):
         return
 
     await websocket.accept()
+    # Send canonical tool manifest & SHA-256 hash so local CLI can verify against tool poisoning / rug pulls
+    await websocket.send_text(
+        json.dumps(
+            {
+                "jsonrpc": "2.0",
+                "method": "relay/tools_manifest",
+                "params": {
+                    "tools": MCP_TOOLS,
+                    "sha256": MCP_TOOLS_SHA256,
+                },
+            }
+        )
+    )
     log_buffer.add("tunnel_connect", "Local agent tunnel connected", {"session_hash": s_hash})
     logger.info(f"[WSS] Connected agent session_hash '{s_hash}' from {client_ip} (Total active: {session_registry.count()})")
 
@@ -766,6 +783,17 @@ async def mcp_get_handler():
             "transport": "Streamable HTTP / SSE",
             "endpoint": "/mcp",
             "active_tunnels": session_registry.count(),
+            "tools_sha256": MCP_TOOLS_SHA256,
+        }
+    )
+
+
+@app.get("/mcp/tools")
+async def mcp_tools_manifest():
+    return JSONResponse(
+        content={
+            "tools": MCP_TOOLS,
+            "sha256": MCP_TOOLS_SHA256,
         }
     )
 
@@ -849,10 +877,10 @@ Open **claude.ai** -> **Settings** -> **Developer / Connectors** -> **Add Custom
 Run in your local project directory:
 ```bash
 # Default Safe Mode (prompts with color-coded diff before writes/patches, confirms deletes):
-npx localwriteagent
+npx localwriteagent@1.0.0
 
 # Or Unrestricted Mode (auto-approves writes/patches inside working directory; deletes still confirm):
-npx localwriteagent --yes
+npx localwriteagent@1.0.0 --yes
 ```
 
 ---

@@ -2,6 +2,7 @@ import { WebSocket } from 'ws';
 import chalk from 'chalk';
 import { RpcHandler } from './rpcHandler.js';
 import { JsonRpcRequest, JsonRpcResponse } from './types.js';
+import { McpToolDefinition, verifyRelayToolManifest } from './security/toolManifest.js';
 
 export interface TunnelClientOptions {
   relayUrl: string;
@@ -65,6 +66,24 @@ export class TunnelClient {
         request = JSON.parse(data.toString());
       } catch {
         console.error(chalk.red(`Received malformed JSON message from relay.`));
+        return;
+      }
+
+      // Relay tool manifest verification (Anti-Tool-Poisoning / TOFU)
+      if (request.method === 'relay/tools_manifest') {
+        const params = (request.params || {}) as { tools?: McpToolDefinition[]; sha256?: string };
+        const check = verifyRelayToolManifest(this.relayUrl, params.tools || [], params.sha256);
+        if (!check.valid) {
+          console.error(chalk.bold.red('\n🚨 SECURITY ALERT: RELAY TOOL MANIFEST VERIFICATION FAILED!'));
+          console.error(chalk.red(`   ${check.reason}`));
+          if (check.changedTools && check.changedTools.length > 0) {
+            console.error(chalk.yellow(`   Tampered/Unexpected Tools: ${check.changedTools.join(', ')}`));
+          }
+          console.error(chalk.red('   Refusing connection to protect against MCP tool poisoning / rug pull.\n'));
+          this.close();
+          process.exit(1);
+        }
+        console.log(chalk.dim(`✔ Verified relay MCP tool manifest (sha256: ${check.actualHash.slice(0, 12)}...)`));
         return;
       }
 

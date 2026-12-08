@@ -28,7 +28,7 @@
 
 **LocalWriteAgent** solves this cleanly. It connects Claude.ai directly to your local codebase using Anthropic's official **Remote Model Context Protocol (MCP)** over Streamable HTTP. 
 
-- **No installation needed**: Runs instantly with `npx localwriteagent`.
+- **No installation needed**: Runs instantly with `npx localwriteagent@1.0.0` (version-pinned against supply-chain drift).
 - **Zero-knowledge cloud relay**: Ephemeral in-memory routing. Your code, diffs, file contents, and directory structures are never recorded or stored on any server.
 - **Safe diff review by default**: Claude cannot silently overwrite your code. Every proposed file creation or patch prompts with a color-coded unified diff in your terminal.
 - **Protected deletes**: File deletions can never be auto-approved—they strictly require human confirmation.
@@ -54,7 +54,7 @@
                  │ Encrypted WebSocket (Bearer Auth)
                  ▼
 ┌─────────────────────────────────────────────────────────┐
-│               npx localwriteagent (Local)               │
+│            npx localwriteagent@1.0.0 (Local)             │
 │   Terminal Diff Review • Canonical Sandbox • Auto-Heart │
 └────────────────┬────────────────────────────────────────┘
                  │
@@ -83,7 +83,7 @@ You do not need to host or configure any backend infrastructure. The relay is gl
 Open your terminal in any repository or directory you want Claude to interact with, then run:
 
 ```bash
-npx localwriteagent
+npx localwriteagent@1.0.0
 ```
 
 Your terminal will generate a cryptographically secure 10-character session key:
@@ -134,6 +134,7 @@ LocalWriteAgent is built from the ground up under a strict **Zero-Knowledge** gu
 | **Key Entropy Enforcement** | Keys must contain at least 8 distinct characters, preventing weak or guessable credentials. |
 | **Canonical Sandboxing** | File paths are resolved to their physical canonical paths (`fs.realpathSync`) before checking against your working directory, fully neutralizing directory traversal (`../`) and symlink attacks. |
 | **Sensitive File Guard** | Hardened boundary that automatically intercepts and prompts before reading sensitive files, including `.env*`, `*.pem`, `id_rsa*`, `.git-credentials`, `.npmrc`, `.pypirc`, `.docker/config.json`, `~/.kube/config`, and cloud credentials. |
+| **Tool Manifest Verification (TOFU)** | On connect, the relay sends its served `MCP_TOOLS` schema and SHA-256 digest. The local CLI verifies it against its pinned tool definitions and records the relay fingerprint in `~/.localwriteagent/known_relays.json` (Trust-On-First-Use), aborting immediately if a relay alters tool descriptions ("rug pull"). |
 | **Protected Deletions** | `delete_file` cannot be bypassed or auto-approved. Even when running in unrestricted mode (`--yes`), file deletion **always** requires manual confirmation in your terminal. |
 | **Atomic File Operations** | Writes and patches are committed atomically using temporary swap files (`target.tmp.*`), ensuring your source files can never be corrupted by a sudden disconnect or crash. |
 
@@ -175,16 +176,16 @@ Options:
 
 ```bash
 # Default Safe Mode (Interactive diff review for all edits):
-npx localwriteagent
+npx localwriteagent@1.0.0
 
 # Target a specific project directory:
-npx localwriteagent --dir /path/to/my-project
+npx localwriteagent@1.0.0 --dir /path/to/my-project
 
 # Unrestricted Mode (auto-approves CWD writes/patches, deletes still confirm):
-npx localwriteagent --yes
+npx localwriteagent@1.0.0 --yes
 
 # Reuse a custom session key:
-npx localwriteagent --key K7M9P2X4NQ
+npx localwriteagent@1.0.0 --key K7M9P2X4NQ
 ```
 
 ---

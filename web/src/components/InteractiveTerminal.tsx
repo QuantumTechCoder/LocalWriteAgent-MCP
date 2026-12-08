@@ -155,7 +155,7 @@ export const InteractiveTerminal: React.FC = () => {
                 <Terminal className="w-3.5 h-3.5" />
                 Developer Terminal (Local Agent)
               </span>
-              <span className="text-[11px] font-mono text-gray-500">npx localwriteagent</span>
+              <span className="text-[11px] font-mono text-gray-500">npx localwriteagent@1.0.0</span>
             </div>
             <div className="p-3.5 rounded-lg bg-gray-950 border border-gray-800/80 min-h-[160px]">
               {current.terminalOutput}
