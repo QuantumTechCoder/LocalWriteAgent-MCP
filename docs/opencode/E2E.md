@@ -7,16 +7,17 @@ The identifier and permission flows were tested against an actual OpenCode v2.4.
 - **Real session smoke test:** Confirmed invalid token rejection, outside-directory rejection, session creation and lookup in a disposable workspace, foreign-session rejection with a different tunnel key, ownership persistence after CLI restart with the original key, and idempotent archive. The workspace contained a deliberately invalid project config; managed creation succeeded with project config loading disabled. An earlier runtime probe against `GET /api/config` confirmed that `OPENCODE_DISABLE_PROJECT_CONFIG=true` excluded a synthetic ancestor config on v2.4.5.
 - **Real Docker task smoke test:** Local Python relay → WebSocket CLI → authenticated Docker OpenCode → synthetic OpenAI-compatible provider. The task returned `PENDING` immediately and the duplicate key returned the same ID. The worker edited exactly `hello.txt`, the offline test verified the edit and absence of `.env` and worker state, and result/diff/logs reflected the observed output. The original checkout was unchanged throughout. Verified that the provider's tool catalog did not offer shell.
 - **Local approval smoke test:** A pseudo-terminal ran the actual review CLI against a disposable tracked text patch. `N` preserved the original and `Y` applied the displayed content. Tests exercise rejection when an existing local modification conflicts with the patch.
+- **Compose deployment smoke test:** Built and started the relay image with a temporary `.env` selecting a different host port. Docker reported healthy, `/health` succeeded on that port, `/mcp` listed six tools, and `/mcp/opencode` listed 17 tools.
 
 ## Validate a deployed connector
 
-1. Follow [SETUP.md](SETUP.md) on a disposable Git repository and add `/mcp/opencode` to Claude.ai on the existing HTTPS/Cloudflare deployment.
+1. Start the relay using the [Docker Compose instructions](../../relay/README.md#self-host-with-docker-compose). Follow [SETUP.md](SETUP.md) on a disposable Git repository and add `/mcp/opencode` to Claude.ai on the existing HTTPS/Cloudflare deployment.
 2. Check the original `/mcp` file tools and create a Docker session with the extra token. Submit a task to fix a failing offline test using an idempotency key, then confirm this key returns the same task ID when repeated.
 3. Check status, result, task diff, test output, usage, then submit a follow-up to the same session. Close or interrupt a test session and verify statuses and ownership.
 4. Call `--opencode-review` locally. First decline and confirm source is unchanged. Then confirm on a disposable checkout and inspect the result.
 5. During a disposable task, restart the relay, then separately the CLI and worker. Compare recovered status to the persisted task ID and native prompt outcome; record provider capabilities and differences.
 
-There is no tracked Compose/Cloudflare setup or authenticated Claude.ai test endpoint in this checkout.
+The Cloudflare Tunnel configuration and authenticated Claude.ai test endpoint are specific to the deployed environment.
 
 ## Acceptance evidence
 
