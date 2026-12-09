@@ -1,0 +1,132 @@
+import { execFile } from 'node:child_process';
+import { createHash, randomUUID } from 'node:crypto';
+import { cp, lstat, mkdir, mkdtemp, open, readdir, rm, unlink, writeFile } from 'node:fs/promises';
+import path from 'node:path';
+import { promisify } from 'node:util';
+import { promptQueue } from '../prompt/interactive.js';
+import { isStagedPath, type StagedCheckout } from './checkout.js';
+import { redactOpenCode } from './redact.js';
+
+const exec = promisify(execFile);
+const maxPatch = 4 * 1024 * 1024;
+
+function git(directory: string, args: string[]) {
+  return exec('git', args, {
+    cwd: directory, encoding: 'utf8', maxBuffer: maxPatch, timeout: 15_000,
+    env: { PATH: process.env.PATH, GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: '/dev/null', LC_ALL: 'C' },
+  });
+}
+
+export async function validateTree(root: string, directory = ''): Promise<void> {
+  for (const item of await readdir(path.join(root, directory), { withFileTypes: true })) {
+    const relative = directory ? `${directory}/${item.name}` : item.name;
+    if (!isStagedPath(relative)) throw new Error('Staged changes contain a protected path.');
+    if (item.isDirectory()) {
+      await validateTree(root, relative);
+    } else if (!item.isFile() || (await lstat(path.join(root, relative))).nlink !== 1) {
+      throw new Error('Staged changes contain an unsupported link or special file.');
+    }
+  }
+}
+
+export async function checkoutPatch(checkout: StagedCheckout): Promise<string> {
+  await validateTree(checkout.workspace);
+  const dir = path.dirname(checkout.workspace);
+  let patch: string;
+  try {
+    const { stdout } = await git(dir, [
+      'diff', '--no-index', '--no-ext-diff', '--no-textconv', '--no-renames', '--binary', '--',
+      path.relative(dir, checkout.baseline), path.basename(checkout.workspace),
+    ]);
+    patch = stdout;
+  } catch (error) {
+    const failed = error as { code?: number; stdout?: string; stderr?: string };
+    if (failed.code !== 1 || typeof failed.stdout !== 'string' || failed.stderr) throw error;
+    patch = failed.stdout;
+  }
+  if (/^(?:(?:new file|deleted file|old|new) mode (?:120000|160000)|GIT binary patch)$/m.test(patch) ||
+      /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f\u202a-\u202e\u2066-\u2069]/.test(patch)) {
+    throw new Error('The staged patch contains binary, link, or undisplayable changes.');
+  }
+  return patch;
+}
+
+export interface TaskChanges {
+  patch: string;
+  files: { path: string; change: 'added' | 'deleted' | 'modified'; additions: number | null; deletions: number | null }[];
+}
+
+export async function checkpointCheckout(checkout: StagedCheckout) {
+  await validateTree(checkout.workspace);
+  const scratch = await mkdtemp(path.join(path.dirname(checkout.workspace), '.task-'));
+  const baseline = scratch;
+  try {
+    await cp(checkout.workspace, baseline, { recursive: true });
+    await validateTree(baseline);
+  } catch (error) {
+    await rm(scratch, { recursive: true, force: true });
+    throw error;
+  }
+  return {
+    async finish(): Promise<TaskChanges> {
+      const patch = await checkoutPatch({ ...checkout, baseline });
+      if (!patch) return { patch: '', files: [] };
+      const filename = path.join(scratch, `${randomUUID()}.patch`);
+      await writeFile(filename, patch, { mode: 0o600, flag: 'wx' });
+      const { stdout } = await git(scratch, ['apply', '--numstat', '-z', '-p2', '--', filename]);
+      const files: TaskChanges['files'] = [];
+      for (const entry of stdout.split('\0').filter(Boolean)) {
+        const [added, removed, relative] = entry.split('\t');
+        if (!relative || !isStagedPath(relative)) throw new Error('Invalid task diff path.');
+        const before = await lstat(path.join(baseline, relative)).catch(() => null);
+        const after = await lstat(path.join(checkout.workspace, relative)).catch(() => null);
+        files.push({
+          path: relative,
+          change: !before ? 'added' : !after ? 'deleted' : 'modified',
+          additions: added === '-' ? null : Number(added), deletions: removed === '-' ? null : Number(removed),
+        });
+      }
+      return { patch, files };
+    },
+    dispose: () => rm(scratch, { recursive: true, force: true }),
+  };
+}
+
+export async function reviewAndApply(checkout: StagedCheckout, dataDir: string, timeoutSec: number): Promise<boolean> {
+  if (!process.stdin.isTTY || !process.stdout.isTTY) throw new Error('Review and apply requires a local terminal.');
+  const patch = await checkoutPatch(checkout);
+  if (!patch) {
+    console.log('No staged changes to apply.');
+    return false;
+  }
+  if (redactOpenCode(patch) !== patch) throw new Error('The staged diff contains secret-like values. Review is blocked.');
+  const directory = await mkdtemp(path.join(path.dirname(checkout.workspace), '.review-'));
+  try {
+    const filename = path.join(directory, 'review.patch');
+    await writeFile(filename, patch, { flag: 'wx', mode: 0o600 });
+    const args = ['--whitespace=nowarn', '-p2', '--', filename];
+    await git(checkout.source, ['apply', '--check', ...args]);
+    console.log(patch);
+    const id = randomUUID();
+    const timer = setTimeout(() => promptQueue.cancel(id), Math.min(timeoutSec * 1000, 86_400_000));
+    const reply = await promptQueue.askChoice(`Apply this patch to ${checkout.source}? [Y]es / [N]o (default: N): `, ['Y', 'N'], 'N', id)
+      .catch((error: Error) => {
+        if (error.message === 'REQUEST_CANCELLED') return 'N';
+        throw error;
+      }).finally(() => clearTimeout(timer));
+    if (reply !== 'Y') return false;
+    const locks = path.join(dataDir, 'review-locks');
+    await mkdir(locks, { recursive: true, mode: 0o700 });
+    const lockPath = path.join(locks, createHash('sha256').update(checkout.source).digest('hex'));
+    const lock = await open(lockPath, 'wx', 0o600);
+    try {
+      await git(checkout.source, ['apply', ...args]);
+    } finally {
+      await lock.close();
+      await unlink(lockPath);
+    }
+    return true;
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
+}
