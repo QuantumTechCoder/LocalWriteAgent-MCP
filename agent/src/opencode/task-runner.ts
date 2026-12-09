@@ -31,6 +31,7 @@ interface TaskRecord {
   report?: TaskReport;
   criteria?: string[];
   tests?: DockerTestResult;
+  testStarted?: boolean;
   usage?: TokenUsage;
   sessionUsage?: TokenUsage;
   budget?: TaskBudget;
@@ -58,7 +59,7 @@ export class TaskRunner {
       backend: TaskBackend;
       stop: () => Promise<void>;
       test?: (signal: AbortSignal) => Promise<DockerTestResult>;
-      checkpoint?: () => ReturnType<typeof checkpointCheckout>;
+      checkpoint?: (taskId: string, recover: boolean) => ReturnType<typeof checkpointCheckout>;
     }>) {
     const owner = createHash('sha256').update(ownerKey.toUpperCase()).digest('hex');
     this.directory = path.join(config.dataDir, 'tasks', owner);
@@ -243,6 +244,7 @@ export class TaskRunner {
       connection = await this.connectWithRecovery(task.session_id, signal, recover);
       signal.throwIfAborted();
       if (recover) {
+        checkpoint = await connection.checkpoint?.(task.task_id, true);
         outcome = await connection.backend.recoverTurn(task.session_id, task.messageId, signal,
           (type, text) => this.append(task, type, text), task.budget);
       } else {
@@ -251,20 +253,26 @@ export class TaskRunner {
           throw new TaskProblem('BUDGET_EXCEEDED');
         }
         await connection.backend.prepareTask(task.session_id, task.agent, task.model, signal);
-        checkpoint = await connection.checkpoint?.();
+        checkpoint = await connection.checkpoint?.(task.task_id, false);
         signal.throwIfAborted();
         started = true;
         outcome = await connection.backend.runTurn(task.session_id, task.messageId, task.prompt, signal,
           (type, text) => this.append(task, type, text), task.budget);
-        if (task.budget && outcome.usage && exceedsBudget(outcome.usage, task.budget)) blocker = 'BUDGET_EXCEEDED';
-        if (!blocker && outcome.outcome === 'succeeded' && connection.test) {
+      }
+      if (task.budget && outcome.usage && exceedsBudget(outcome.usage, task.budget)) blocker = 'BUDGET_EXCEEDED';
+      if (!blocker && outcome.outcome === 'succeeded' && !task.tests) {
+        if (task.testStarted) {
+          blocker = 'TEST_OUTCOME_UNKNOWN';
+        } else if (connection.test) {
+          task.testStarted = true;
           await this.append(task, 'test', 'Running the locally configured test in an offline container.');
           const result = await connection.test(signal);
           task.tests = { ...result, output: redactOpenCode(result.output) };
-          if (result.status === 'failed') blocker = 'TESTS_FAILED';
-          if (result.status === 'unavailable') blocker = 'TEST_EXECUTION_UNAVAILABLE';
+          await this.exclusive(() => this.save(task));
         }
       }
+      if (!blocker && task.tests?.status === 'failed') blocker = 'TESTS_FAILED';
+      if (!blocker && task.tests?.status === 'unavailable') blocker = 'TEST_EXECUTION_UNAVAILABLE';
     } catch (error) {
       blocker = timeout.aborted ? 'TIMEOUT' : cancel.signal.aborted ? undefined :
         error instanceof TaskProblem ? error.code :
@@ -281,14 +289,10 @@ export class TaskRunner {
     if (checkpoint) {
       try {
         const changes = await checkpoint.finish();
-        await writeFile(path.join(this.directory, `${task.task_id}.patch`), redactOpenCode(changes.patch), {
-          mode: 0o600, flag: 'wx',
-        });
+        await this.writeAtomic(path.join(this.directory, `${task.task_id}.patch`), redactOpenCode(changes.patch));
         task.files = changes.files;
       } catch {
         // A task may finish even when the diff cannot be safely attributed or returned.
-      } finally {
-        await checkpoint.dispose().catch(() => {});
       }
     }
     const finish = outcome?.finish;
@@ -306,6 +310,7 @@ export class TaskRunner {
         ? 'CANCELLED' : outcome?.outcome === 'succeeded' ? 'COMPLETED' : 'FAILED';
       try {
         await this.transition(task, state, blocker);
+        await checkpoint?.dispose().catch(() => {});
       } finally {
         this.running.delete(task.task_id);
         this.kick();
@@ -379,9 +384,12 @@ export class TaskRunner {
 
   private async save(task: TaskRecord): Promise<void> {
     await mkdir(this.directory, { recursive: true, mode: 0o700 });
-    const filename = path.join(this.directory, `${task.task_id}.json`);
+    await this.writeAtomic(path.join(this.directory, `${task.task_id}.json`), JSON.stringify(task));
+  }
+
+  private async writeAtomic(filename: string, content: string): Promise<void> {
     const temporary = `${filename}.${randomUUID()}.tmp`;
-    await writeFile(temporary, JSON.stringify(task), { mode: 0o600, flag: 'wx' });
+    await writeFile(temporary, content, { mode: 0o600, flag: 'wx' });
     try {
       await rename(temporary, filename);
     } finally {

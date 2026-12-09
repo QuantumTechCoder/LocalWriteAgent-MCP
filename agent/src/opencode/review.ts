@@ -1,6 +1,6 @@
 import { execFile } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
-import { cp, lstat, mkdir, mkdtemp, open, readdir, rm, unlink, writeFile } from 'node:fs/promises';
+import { cp, lstat, mkdir, mkdtemp, open, readdir, rename, rm, unlink, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { promisify } from 'node:util';
 import { promptQueue } from '../prompt/interactive.js';
@@ -56,24 +56,40 @@ export interface TaskChanges {
   files: { path: string; change: 'added' | 'deleted' | 'modified'; additions: number | null; deletions: number | null }[];
 }
 
-export async function checkpointCheckout(checkout: StagedCheckout) {
-  await validateTree(checkout.workspace);
-  const scratch = await mkdtemp(path.join(path.dirname(checkout.workspace), '.task-'));
-  const baseline = scratch;
-  try {
-    await cp(checkout.workspace, baseline, { recursive: true });
-    await validateTree(baseline);
-  } catch (error) {
-    await rm(scratch, { recursive: true, force: true });
-    throw error;
+export async function checkpointCheckout(checkout: StagedCheckout, taskId = `t_${randomUUID().replaceAll('-', '')}`, recover = false) {
+  if (!/^t_[a-f0-9]{32}$/.test(taskId)) throw new Error('Invalid task checkpoint ID.');
+  const parent = path.dirname(checkout.workspace);
+  const baseline = path.join(parent, `.task-${taskId}`);
+  if (recover) {
+    const entry = await lstat(baseline).catch((error: NodeJS.ErrnoException) => {
+      if (error.code !== 'ENOENT') throw error;
+      return null;
+    });
+    if (!entry) return undefined;
+    if (!entry.isDirectory()) throw new Error('Invalid task checkpoint.');
+  } else {
+    await validateTree(checkout.workspace);
+    const scratch = await mkdtemp(path.join(parent, '.task-prepare-'));
+    try {
+      await cp(checkout.workspace, scratch, { recursive: true });
+      await validateTree(scratch);
+      await rename(scratch, baseline);
+    } finally {
+      await rm(scratch, { recursive: true, force: true });
+    }
   }
   return {
     async finish(): Promise<TaskChanges> {
       const patch = await checkoutPatch({ ...checkout, baseline });
       if (!patch) return { patch: '', files: [] };
-      const filename = path.join(scratch, `${randomUUID()}.patch`);
+      const filename = path.join(parent, `.task-stat-${randomUUID()}.patch`);
       await writeFile(filename, patch, { mode: 0o600, flag: 'wx' });
-      const { stdout } = await git(scratch, ['apply', '--numstat', '-z', '-p2', '--', filename]);
+      let stdout: string;
+      try {
+        ({ stdout } = await git(parent, ['apply', '--numstat', '-z', '-p2', '--', filename]));
+      } finally {
+        await unlink(filename);
+      }
       const files: TaskChanges['files'] = [];
       for (const entry of stdout.split('\0').filter(Boolean)) {
         const [added, removed, relative] = entry.split('\t');
@@ -88,7 +104,7 @@ export async function checkpointCheckout(checkout: StagedCheckout) {
       }
       return { patch, files };
     },
-    dispose: () => rm(scratch, { recursive: true, force: true }),
+    dispose: () => rm(baseline, { recursive: true, force: true }),
   };
 }
 

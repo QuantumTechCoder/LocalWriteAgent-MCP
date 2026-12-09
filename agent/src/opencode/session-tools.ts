@@ -47,7 +47,10 @@ export class OpenCodeSessionTools {
       const test = this.config.dockerTest;
       return {
         backend: new OpenCodeV2Backend(endpoint.url, endpoint.password), stop: () => worker.stop(),
-        checkpoint: async () => await checkpointCheckout(await worker.checkout(record.workingDir)),
+        checkpoint: async (taskId: string, recover: boolean) => {
+          const checkout = await worker.checkout(record.workingDir);
+          return await checkpointCheckout(checkout, taskId, recover);
+        },
         ...(test ? { test: (signal: AbortSignal) => worker.test(record.workingDir, test, signal) } : {}),
       };
     });

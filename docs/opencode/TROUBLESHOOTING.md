@@ -13,4 +13,5 @@
 | `TIMEOUT`, `OUTCOME_UNKNOWN` | Inspect status, logs and staged changes. Reconciliation does not resend a previously dispatched prompt. Retry manually if appropriate. |
 | `BUDGET_EXCEEDED`, `COST_BUDGET_UNENFORCEABLE` | Check the task/session's reported usage and limits. Cost unavailable is different from zero. |
 | `TESTS_FAILED`, `TEST_EXECUTION_UNAVAILABLE` | Read `opencode_get_logs`. Verify the pinned offline test image is present, has dependencies, and can launch the configured executable. |
+| `TEST_OUTCOME_UNKNOWN` | The CLI restarted after the test was started but before its outcome was recorded. Inspect the staged diff and retry manually if appropriate; the test is not silently repeated. |
 | Local `git apply` conflict | The checkout has changed since the task's baseline. The patch was not applied; review the staged diff against the new source. |

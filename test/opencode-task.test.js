@@ -8,6 +8,7 @@ import test from 'node:test';
 import { TaskRunner } from '../agent/dist/opencode/task-runner.js';
 import { validateOpenCodeConfig } from '../agent/dist/opencode/config.js';
 import { redactOpenCode } from '../agent/dist/opencode/redact.js';
+import { checkpointCheckout } from '../agent/dist/opencode/review.js';
 
 async function state(runner, id, expected) {
   for (let i = 0; i < 100; i++) {
@@ -92,6 +93,12 @@ test('a restarted runner attaches to the recorded prompt without submitting it a
   await mkdir(directory, { recursive: true });
   const taskId = 't_' + '1'.repeat(32);
   const created = Date.now();
+  const workspace = path.join(dataDir, 'workspace');
+  const checkout = { workspace };
+  await mkdir(workspace);
+  await writeFile(path.join(workspace, 'example.txt'), 'before\n');
+  await checkpointCheckout(checkout, taskId);
+  await writeFile(path.join(workspace, 'example.txt'), 'after\n');
   await writeFile(path.join(directory, `${taskId}.json`), JSON.stringify({
     task_id: taskId, session_id: 'ses_existing', directory: dataDir, messageId: 'msg_existing',
     status: 'RUNNING', prompt: 'must not be sent again', agent: 'build', model: null, created, updated: created,
@@ -109,10 +116,17 @@ test('a restarted runner attaches to the recorded prompt without submitting it a
       runTurn: async () => { assert.fail('A persisted running task must never resend its prompt'); },
       interrupt: async () => { assert.fail('A recovered completion must not be interrupted'); },
     },
+    checkpoint: (id, recovering) => checkpointCheckout(checkout, id, recovering),
+    test: async () => ({ status: 'completed', exitCode: 0, output: 'verified after restart' }),
     stop: async () => {},
   }));
   await runner.resume();
   await state(runner, taskId, 'COMPLETED');
   assert.equal(reattached, true);
-  assert.equal((await runner.result(taskId)).summary, 'Recovered outcome');
+  const result = await runner.result(taskId);
+  assert.equal(result.summary, 'Recovered outcome');
+  assert.deepEqual(result.changed_files, [{ path: 'example.txt', change: 'modified', additions: 1, deletions: 1 }]);
+  assert.deepEqual(result.tests.commands.map((test) => test.exit_code), [0]);
+  assert.match((await runner.diff(taskId, 0)).diff_text, /\+after/);
+  assert.equal((await runner.logs(taskId, 0)).text, 'verified after restart');
 });
