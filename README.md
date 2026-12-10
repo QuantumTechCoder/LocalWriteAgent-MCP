@@ -2,18 +2,16 @@
 
 # ⚡ LocalWriteAgent-MCP
 
-**Secure, zero-knowledge bridge connecting Claude.ai to your local filesystem via Remote MCP.**
+**Connect Claude.ai to your local files and isolated OpenCode sessions through a self-hosted MCP relay.**
 
 [![npm version](https://img.shields.io/npm/v/localwriteagent?color=6366f1&label=npm%20package)](https://www.npmjs.com/package/localwriteagent)
 [![License: MIT](https://img.shields.io/badge/License-MIT-emerald.svg)](https://opensource.org/licenses/MIT)
 [![MCP Protocol](https://img.shields.io/badge/MCP-Streamable%20HTTP-8b5cf6.svg)](https://modelcontextprotocol.io/)
-[![Zero-Knowledge](https://img.shields.io/badge/Privacy-Zero--Knowledge-06b6d4.svg)](#-zero-knowledge-security-model)
-[![Node Version](https://img.shields.io/badge/Node-%3E%3D18.0.0-f59e0b.svg)](https://nodejs.org/)
 
 <p align="center">
-  <a href="#-quickstart">Quickstart</a> •
-  <a href="#-how-it-works">How It Works</a> •
-  <a href="#-zero-knowledge-security-model">Security Model</a> •
+  <a href="#self-host-the-relay">Self-Host</a> •
+  <a href="#use-opencode">OpenCode</a> •
+  <a href="#security-model">Security Model</a> •
   <a href="#-mcp-tools-reference">Tools Reference</a> •
   <a href="#-cli-options">CLI Options</a>
 </p>
@@ -22,115 +20,77 @@
 
 </div>
 
-## 💡 Why LocalWriteAgent?
+## How it works
 
-[Claude.ai](https://claude.ai) is one of the world's most capable coding models, but it is constrained to the web browser. Developers are often forced to manually copy-paste generated code artifacts or risk running arbitrary shell execution bridges.
+The relay runs on your server. The LocalWriteAgent CLI runs on the machine that has your repository and opens an outbound WebSocket connection. File edits are reviewed in that machine's terminal by default. OpenCode tasks run in a separate Docker workspace on the same machine, where their changes stay until you review and apply the diff.
 
-**LocalWriteAgent** solves this cleanly. It connects Claude.ai directly to your local codebase using Anthropic's official **Remote Model Context Protocol (MCP)** over Streamable HTTP. 
+## Self-host the relay
 
-- **No installation needed**: Runs instantly with `npx localwriteagent@1.0.0` (version-pinned against supply-chain drift).
-- **Zero-knowledge cloud relay**: Ephemeral in-memory routing. Your code, diffs, file contents, and directory structures are never recorded or stored on any server.
-- **Safe diff review by default**: Claude cannot silently overwrite your code. Every proposed file creation or patch prompts with a color-coded unified diff in your terminal.
-- **Protected deletes**: File deletions can never be auto-approved—they strictly require human confirmation.
+The examples use `mcp.example.com`. Replace it with your relay hostname everywhere, including the CLI command and Claude.ai connector.
 
----
+### 1. Start Docker Compose on the relay server
 
-## 🏗️ Architecture
-
-```
-┌─────────────────────────────────┐
-│            claude.ai            │
-│   Remote MCP (Streamable HTTP)  │
-└────────────────┬────────────────┘
-                 │
-                 │ POST /mcp (JSON-RPC 2.0 tool calls)
-                 ▼
-┌─────────────────────────────────────────────────────────┐
-│           Hosted Cloud Relay (Zero-Knowledge)           │
-│   FastAPI • Streamable HTTP • In-Memory WebSocket Hub   │
-│   Live 24/7: quantumtechcoder-claudelocalwrite-mcp...   │
-└────────────────┬────────────────────────────────────────┘
-                 │
-                 │ Encrypted WebSocket (Bearer Auth)
-                 ▼
-┌─────────────────────────────────────────────────────────┐
-│            npx localwriteagent@1.0.0 (Local)             │
-│   Terminal Diff Review • Canonical Sandbox • Auto-Heart │
-└────────────────┬────────────────────────────────────────┘
-                 │
-                 ▼
-        [Local File System]
-```
-
----
-
-## 🚀 Quickstart
-
-You do not need to host or configure any backend infrastructure. The relay is globally deployed and running 24/7.
-
-### Step 1: Connect Claude.ai to Remote MCP
-
-1. In **[claude.ai](https://claude.ai)**, open **Settings** → **Developer / Connectors** (or **Integrations** → **Add Custom MCP Server**).
-2. Enter the connector details:
-   - **Server URL**: `https://quantumtechcoder-claudelocalwrite-mcp.hf.space/mcp`
-   - **Transport**: `Streamable HTTP` (or default HTTP)
-3. Save. Claude will immediately discover all 6 local tools.
-
----
-
-### Step 2: Start the Local Listener
-
-Open your terminal in any repository or directory you want Claude to interact with, then run:
+Install Docker with the Compose plugin. From the root of this repository:
 
 ```bash
-npx localwriteagent@1.0.0
+cp -n .env.example .env
+docker compose up -d --build --wait
+curl -fsS http://127.0.0.1:7860/health
 ```
 
-Your terminal will generate a cryptographically secure 10-character session key:
+By default, Compose publishes the relay on `127.0.0.1:7860`. If you change `RELAY_PORT` in `.env`, use that port for the health check and proxy upstream. To inspect startup errors, run `docker compose logs --tail=100 relay`.
 
-```text
-╔══════════════════════════════════════════════════════════════════╗
-║  LocalWriteAgent-MCP Local Listener                              ║
-╠══════════════════════════════════════════════════════════════════╣
-║ Session Key:   K7M9P2X4NQ                                        ║
-║ Working Dir:   /Users/developer/projects/my-app                  ║
-║ Security Mode: SAFE EDIT REVIEW (Default: Diff review required)  ║
-║ Relay Server:  wss://quantumtechcoder-claudelocalwrite-mcp.hf... ║
-╠══════════════════════════════════════════════════════════════════╣
-║ 1. Add your Remote MCP URL to Claude: https://<relay>/mcp        ║
-║ 2. Tell Claude: "Use session key K7M9P2X4NQ"                     ║
-╚══════════════════════════════════════════════════════════════════╝
+### 2. Publish your HTTPS hostname
+
+Use a reverse proxy or Cloudflare Tunnel to route `https://mcp.example.com` to `http://127.0.0.1:7860`. For Cloudflare Tunnel running on the relay host, add a public hostname for `mcp.example.com` with service URL `http://127.0.0.1:7860`. The proxy must preserve the request paths and support WebSocket upgrades on `/connect`. The hostname must be reachable from Claude.ai as well as from your local CLI.
+
+```bash
+curl -fsS https://mcp.example.com/health
 ```
 
----
+| Used by | URL |
+| --- | --- |
+| Claude.ai file tools | `https://mcp.example.com/mcp` |
+| Claude.ai OpenCode tools | `https://mcp.example.com/mcp/opencode` |
+| Local CLI `--relay` | `wss://mcp.example.com` (the CLI appends `/connect`) |
+| Health check | `https://mcp.example.com/health` |
 
-### Step 3: Chat with Claude!
+### 3. Start the listener on the machine with your code
 
-Prompt Claude in your conversation:
+Use Node.js 22.12 or newer and a checkout of this repository that matches the version deployed on your relay. From its root:
 
-> *"Use session key `K7M9P2X4NQ`. Inspect the project structure using `list_tree` and help me implement authentication."*
-
-Whenever Claude writes or patches a file, your terminal displays a color-coded unified diff for you to approve before anything touches your disk:
-
-```diff
-🔍 EDIT REVIEW: Claude requests to PATCH file: src/auth.ts
-@@ Line ~24 @@
-- const isAuthenticated = false;
-+ const isAuthenticated = verifySessionToken(req.cookies.session);
-
-Approve this patch? [Y]es once / [A]lways this file / [N]o (default: N):
+```bash
+npm ci
+npm run build:agent
+node agent/dist/index.js \
+  --relay wss://mcp.example.com \
+  --dir /absolute/path/to/your/project
 ```
 
----
+Keep the terminal open for approval prompts. Wait for `Connected to relay` and `Verified relay MCP tool manifest`, then use the session key printed by the CLI. Pass the relay origin to `--relay`, without `/mcp` or `/connect`. When restarting an existing listener, reuse its key with `--key "$SESSION_KEY"` to keep access to its saved OpenCode sessions.
 
-## 🔒 Zero-Knowledge Security Model
+### 4. Connect Claude.ai
 
-LocalWriteAgent is built from the ground up under a strict **Zero-Knowledge** guarantee:
+In Claude.ai, open **Settings → Connectors** and add a custom connector using `https://mcp.example.com/mcp`. Use Streamable HTTP if prompted. Ask Claude to call `list_tree` with your listener's `session_key` to verify that the request reaches your project. File writes and patches show a diff in the listener terminal before approval.
+
+## Use OpenCode
+
+Add a separate Claude.ai connector using `https://mcp.example.com/mcp/opencode`. On the listener machine, follow the [OpenCode setup guide](docs/opencode/SETUP.md) to enable Docker tasks, approve the Git repository path, and set `LOCALWRITEAGENT_OPENCODE_TOKEN` before starting the CLI. OpenCode session and task tools use both `session_key` and `opencode_token`.
+
+- **Run a coding task:** Configure a provider inside the session's Docker worker. Call `opencode_run_task` with the session ID and the worker's `provider` and `model`. Poll `opencode_get_status`, then read `opencode_get_result` and `opencode_get_diff`.
+- **Verify staged changes:** Set [`dockerTest`](docs/opencode/CONFIG.md) locally. Call `opencode_run_tests` with the same session ID, then read `opencode_get_result` and `opencode_get_logs` using the new task ID. The configured command runs in an offline Docker copy without a model call.
+- **Apply the changes:** Follow the [local diff review instructions](docs/opencode/SETUP.md#run-tasks-with-docker).
+
+If the public `/health` works but Claude reports no local agent, check that the listener shows `Connected to relay` for the same hostname and that Claude is using its current key. If `opencode_run_tests` is listed but returns `OPENCODE_DISABLED`, confirm OpenCode is enabled locally and restart the listener after rebuilding it from the updated checkout. If the tool is missing from discovery, update and rebuild the relay with `docker compose up -d --build --wait`.
+
+## Security model
+
+HTTPS and WSS protect traffic in transit. Use a relay and TLS endpoint you trust: the relay forwards readable tool requests and responses in memory.
 
 | Security Layer | Implementation |
 | :--- | :--- |
-| **Zero Server Storage** | The cloud relay routes messages entirely in memory using WebSockets. Payload contents, file data, diffs, arguments, and file hierarchies are **never** logged, written to disk, or cached. |
-| **Bearer Authentication** | Session credentials travel in standard `Authorization: Bearer <KEY>` headers, preventing token exposure in proxy URLs, query parameters, or CDN access logs. |
+| **In-memory routing** | The relay forwards tool payloads over WebSockets without persisting their contents. |
+| **Bearer Authentication** | The local CLI sends its session key in the WebSocket `Authorization: Bearer <KEY>` header. Claude.ai supplies the same key as a tool argument. |
 | **Key Entropy Enforcement** | Keys must contain at least 8 distinct characters, preventing weak or guessable credentials. |
 | **Canonical Sandboxing** | File paths are resolved to their physical canonical paths (`fs.realpathSync`) before checking against your working directory, fully neutralizing directory traversal (`../`) and symlink attacks. |
 | **Sensitive File Guard** | Hardened boundary that automatically intercepts and prompts before reading sensitive files, including `.env*`, `*.pem`, `id_rsa*`, `.git-credentials`, `.npmrc`, `.pypirc`, `.docker/config.json`, `~/.kube/config`, and cloud credentials. |
@@ -169,23 +129,16 @@ Options:
   -f, --filter                 Safe Diff Review Mode (default: enabled)
   -r, --relay <url>            WebSocket relay URL (default: official hosted cloud relay)
   -k, --key <key>              Specify an existing 10-character session key (requires >= 8 distinct chars)
+  --opencode-review <id>      Review and apply the staged diff for an OpenCode session
   -h, --help                   Display help for command
 ```
 
 ### Examples
 
 ```bash
-# Default Safe Mode (Interactive diff review for all edits):
-npx localwriteagent@1.0.0
-
-# Target a specific project directory:
-npx localwriteagent@1.0.0 --dir /path/to/my-project
-
-# Unrestricted Mode (auto-approves CWD writes/patches, deletes still confirm):
-npx localwriteagent@1.0.0 --yes
-
-# Reuse a custom session key:
-npx localwriteagent@1.0.0 --key K7M9P2X4NQ
+# Restart a listener for the same project and keep its session key:
+node agent/dist/index.js --relay wss://mcp.example.com \
+  --dir /absolute/path/to/your/project --key "$SESSION_KEY"
 ```
 
 ---

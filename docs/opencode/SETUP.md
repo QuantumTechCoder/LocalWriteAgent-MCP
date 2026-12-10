@@ -34,7 +34,7 @@ Create a **new** session with `working_dir` equal to an approved Git repository 
 Call `opencode_run_task`, then poll `opencode_get_status`. Read `opencode_get_result`, `opencode_get_diff`, or `opencode_get_logs` as needed. When the session's cumulative patch is ready, review it from your local terminal:
 
 ```sh
-npm run start:agent -- --key YOUR_EXISTING_SESSION_KEY --opencode-review YOUR_SESSION_ID
+node agent/dist/index.js --key YOUR_EXISTING_SESSION_KEY --opencode-review YOUR_SESSION_ID
 ```
 
 Answer `Y` to apply the displayed patch. Declining or timing out preserves the original checkout. Git rejects patches whose context conflicts with the current checkout. This updates working files without staging a commit.

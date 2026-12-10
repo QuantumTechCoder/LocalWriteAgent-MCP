@@ -30,6 +30,10 @@ Use `docker compose --env-file /path/to/relay.env up -d --build --wait` if your 
 The OpenCode connector is at `/mcp/opencode`, the file connector is at `/mcp`, and `/health` is the health check. OpenCode and its Docker task workers run on the LocalWriteAgent machine.
 
 ### Endpoints
-- **Remote MCP Endpoint**: `POST/GET https://quantumtechcoder-claudelocalwrite-mcp.hf.space/mcp`
-- **Agent WebSocket Tunnel**: `wss://quantumtechcoder-claudelocalwrite-mcp.hf.space/connect?key=<10_CHAR_KEY>`
-- **Health Check**: `GET https://quantumtechcoder-claudelocalwrite-mcp.hf.space/health`
+
+Replace `mcp.example.com` with your public HTTPS hostname:
+
+- **Claude.ai file connector:** `https://mcp.example.com/mcp`
+- **Claude.ai OpenCode connector:** `https://mcp.example.com/mcp/opencode`
+- **Listener:** `--relay wss://mcp.example.com`. The CLI appends `/connect` and sends the key in the WebSocket `Authorization` header.
+- **Health check:** `GET https://mcp.example.com/health`
