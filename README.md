@@ -11,6 +11,7 @@
 <p align="center">
   <a href="#self-host-the-relay">Self-Host</a> •
   <a href="#use-opencode">OpenCode</a> •
+  <a href="#copy-and-paste-claudeai-prompts">Chat Prompts</a> •
   <a href="#security-model">Security Model</a> •
   <a href="#-mcp-tools-reference">Tools Reference</a> •
   <a href="#-cli-options">CLI Options</a>
@@ -82,6 +83,80 @@ Add a separate Claude.ai connector using `https://mcp.example.com/mcp/opencode`.
 - **Apply the changes:** Follow the [local diff review instructions](docs/opencode/SETUP.md#run-tasks-with-docker).
 
 If the public `/health` works but Claude reports no local agent, check that the listener shows `Connected to relay` for the same hostname and that Claude is using its current key. If `opencode_run_tests` is listed but returns `OPENCODE_DISABLED`, confirm OpenCode is enabled locally and restart the listener after rebuilding it from the updated checkout. If the tool is missing from discovery, update and rebuild the relay with `docker compose up -d --build --wait`.
+
+## Copy-and-paste Claude.ai prompts
+
+Replace the `<PLACEHOLDERS>` before sending a prompt in a private Claude.ai chat. Use the listener's session key and, for OpenCode tools, its separate connector token. Enter model provider API keys in the OpenCode worker during setup; they are not MCP tool arguments.
+
+### Inspect local files (`/mcp`)
+
+```text
+Use the local file connector (/mcp) with session_key=<SESSION_KEY>.
+Call list_tree from the project root with max_depth=2, then use read_file
+to inspect <RELATIVE_FILE_PATH>. Summarize what you found without editing files.
+```
+
+### Edit local files (`/mcp`)
+
+```text
+Use the local file connector (/mcp) with session_key=<SESSION_KEY>.
+Read <RELATIVE_FILE_PATH>, then use patch_file to make this change:
+<CHANGE_REQUEST>
+If this is a new file, use write_file. Report what was applied and what
+is still awaiting my approval in the listener terminal.
+```
+
+### Create or find an OpenCode session (`/mcp/opencode`)
+
+```text
+Use the OpenCode connector (/mcp/opencode) with session_key=<SESSION_KEY>
+and opencode_token=<OPENCODE_TOKEN>. List active sessions with
+opencode_list_sessions. If there is already a session for <ABSOLUTE_REPO_PATH>,
+show me its session_id. Otherwise, call opencode_create_session with
+working_dir=<ABSOLUTE_REPO_PATH> and return the new session_id.
+Do not start a coding task yet.
+```
+
+For a new session, connect the model provider inside that session's Docker worker before sending a task.
+
+### Delegate a coding task (`/mcp/opencode`)
+
+```text
+Use the OpenCode connector (/mcp/opencode) with session_key=<SESSION_KEY>
+and opencode_token=<OPENCODE_TOKEN>. Call opencode_run_task with
+session_id=<OPENCODE_SESSION_ID>, provider=<WORKER_PROVIDER_ID>,
+model=<WORKER_MODEL_ID>, and the following description:
+<TASK_DESCRIPTION>
+Use these acceptance criteria: <ACCEPTANCE_CRITERIA>.
+Return the task_id and initial status. Leave the changes staged for local review.
+```
+
+### Check task progress and review the diff (`/mcp/opencode`)
+
+```text
+Use the OpenCode connector (/mcp/opencode) with session_key=<SESSION_KEY>
+and opencode_token=<OPENCODE_TOKEN>. Call opencode_get_status with
+task_id=<CODING_TASK_ID>. If it is still active, show the latest events
+from opencode_get_progress. If it has finished, read opencode_get_result
+and opencode_get_diff with that task_id. Summarize the changes and blockers.
+Do not apply the diff.
+```
+
+### Verify staged changes (`/mcp/opencode`)
+
+Use this after configuring `dockerTest` on the listener machine.
+
+```text
+Use the OpenCode connector (/mcp/opencode) with session_key=<SESSION_KEY>
+and opencode_token=<OPENCODE_TOKEN>. Call opencode_run_tests with
+session_id=<OPENCODE_SESSION_ID> and save the new test task_id.
+Check opencode_get_status for that new ID. When it finishes, call
+opencode_get_result and opencode_get_logs with the same test task_id.
+Report the exit code and relevant log output. If the request is rejected
+before returning a task ID, report the error instead of reading old logs.
+```
+
+Once you have reviewed the results, apply the staged changes from your own terminal using the [local diff review command](docs/opencode/SETUP.md#run-tasks-with-docker).
 
 ## Security model
 
