@@ -3,6 +3,8 @@ import chalk from 'chalk';
 import { RpcHandler } from './rpcHandler.js';
 import { JsonRpcRequest, JsonRpcResponse } from './types.js';
 import { McpToolDefinition, verifyRelayToolManifest } from './security/toolManifest.js';
+import { openCodeError } from './opencode/tools.js';
+import { verifyOpenCodeManifest, verifyOpenCodeTestsManifest } from './opencode/manifest.js';
 
 export interface TunnelClientOptions {
   relayUrl: string;
@@ -42,10 +44,11 @@ export class TunnelClient {
     console.log(chalk.dim(`Connecting to relay: ${wsUrl}...`));
 
     try {
-      // Pass session key in Authorization Bearer header and Sec-WebSocket-Protocol (C1)
+      // Advertise OpenCode only after local opt-in; old relays can ignore the header.
       this.ws = new WebSocket(targetUrl, {
         headers: {
           Authorization: `Bearer ${this.sessionKey}`,
+          ...(this.rpcHandler.hasOpenCode() ? { 'X-LocalWriteAgent-OpenCode': '1', 'X-LocalWriteAgent-OpenCode-Tests': '1' } : {}),
         },
       });
     } catch (err) {
@@ -60,7 +63,10 @@ export class TunnelClient {
       console.log(chalk.dim(`Waiting for tool invocations from Claude...\n`));
     });
 
-    this.ws.on('message', async (data) => {
+    const socket = this.ws;
+    let openCodeManifestVerified = false;
+    let openCodeTestsVerified = false;
+    socket.on('message', async (data) => {
       let request: JsonRpcRequest;
       try {
         request = JSON.parse(data.toString());
@@ -71,7 +77,9 @@ export class TunnelClient {
 
       // Relay tool manifest verification (Anti-Tool-Poisoning / TOFU)
       if (request.method === 'relay/tools_manifest') {
-        const params = (request.params || {}) as { tools?: McpToolDefinition[]; sha256?: string };
+        const params = (request.params || {}) as {
+          tools?: McpToolDefinition[]; sha256?: string; opencode_tools?: unknown; opencode_tests?: unknown;
+        };
         const check = verifyRelayToolManifest(this.relayUrl, params.tools || [], params.sha256);
         if (!check.valid) {
           console.error(chalk.bold.red('\n🚨 SECURITY ALERT: RELAY TOOL MANIFEST VERIFICATION FAILED!'));
@@ -83,6 +91,8 @@ export class TunnelClient {
           this.close();
           process.exit(1);
         }
+        openCodeManifestVerified = this.rpcHandler.hasOpenCode() && verifyOpenCodeManifest(params.opencode_tools);
+        openCodeTestsVerified = openCodeManifestVerified && verifyOpenCodeTestsManifest(params.opencode_tests);
         console.log(chalk.dim(`✔ Verified relay MCP tool manifest (sha256: ${check.actualHash.slice(0, 12)}...)`));
         return;
       }
@@ -109,7 +119,10 @@ export class TunnelClient {
         const toolName = request.params?.name || 'unknown';
         console.log(chalk.bold.blue(`▶ Tool call: ${chalk.white(toolName)} (id: ${request.id})`));
 
-        const result = await this.rpcHandler.handleRequest(request);
+        const allowed = toolName === 'opencode_run_tests' ? openCodeTestsVerified : openCodeManifestVerified;
+        const result = typeof toolName === 'string' && toolName.startsWith('opencode_') && !allowed
+          ? openCodeError('OPENCODE_UNAVAILABLE', 'The current relay connection has not been verified.')
+          : await this.rpcHandler.handleRequest(request);
 
         const response: JsonRpcResponse = {
           jsonrpc: '2.0',
@@ -117,8 +130,8 @@ export class TunnelClient {
           result,
         };
 
-        if (this.ws && this.ws.readyState === WebSocket.OPEN) {
-          this.ws.send(JSON.stringify(response));
+        if (socket.readyState === WebSocket.OPEN) {
+          socket.send(JSON.stringify(response));
           const status = result.isError ? chalk.red('Failed / Denied') : chalk.green('Success');
           console.log(chalk.dim(`◀ Finished ${toolName} [${status}]\n`));
         }

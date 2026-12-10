@@ -7,6 +7,13 @@ import { SandboxManager } from './security/sandbox.js';
 import { PermissionEngine } from './security/permissions.js';
 import { RpcHandler } from './rpcHandler.js';
 import { TunnelClient } from './client.js';
+import { loadOpenCodeConfig } from './opencode/config.js';
+import { OpenCodeServerManager } from './opencode/server-manager.js';
+import { OpenCodeSessionTools } from './opencode/session-tools.js';
+import { DockerWorker } from './opencode/docker-worker.js';
+import { reviewAndApply } from './opencode/review.js';
+import { SessionStore } from './opencode/session-store.js';
+import { resolveWorkspace } from './opencode/workspace-guard.js';
 
 function printBanner(sessionKey: string, dir: string, autoApprove: boolean, relayUrl: string): void {
   const line = '═'.repeat(66);
@@ -27,7 +34,7 @@ function printBanner(sessionKey: string, dir: string, autoApprove: boolean, rela
   console.log(chalk.cyan(`╚${line}╝\n`));
 }
 
-function main(): void {
+async function main(): Promise<void> {
   const options = parseCliArgs();
 
   // Validate or generate session key
@@ -42,13 +49,40 @@ function main(): void {
       process.exit(1);
     }
   } else {
+    if (options.opencodeReview) throw new Error('Local OpenCode review requires the existing --key.');
     sessionKey = generateSessionKey();
+  }
+
+  if (options.opencodeReview) {
+    const config = loadOpenCodeConfig();
+    if (!config.enabled || !config.dockerTasks || !config.persistSessions) {
+      throw new Error('Local review requires an enabled, persisted Docker session.');
+    }
+    const store = new SessionStore(config.dataDir, sessionKey, true);
+    const session = await store.get(options.opencodeReview);
+    if (!session || session.execution !== 'docker') throw new Error('OpenCode Docker session not found.');
+    const directory = await resolveWorkspace(session.workingDir, config.allowedDirectories);
+    if (directory !== session.workingDir) throw new Error('The bound workspace has changed.');
+    const checkout = await new DockerWorker(config.dataDir, session.sessionId).checkout(directory);
+    if (await reviewAndApply(checkout, config.dataDir, config.approvalTimeoutSec)) console.log('Applied the locally approved patch.');
+    return;
   }
 
   // Initialize sandbox and permission engine (default: safe diff review; unrestricted only with --yes)
   const sandbox = new SandboxManager(options.dir);
   const permissions = new PermissionEngine(sandbox, options.autoApprove);
-  const rpcHandler = new RpcHandler(sandbox, permissions);
+  let openCode: OpenCodeServerManager | undefined;
+  let openCodeSessions: OpenCodeSessionTools | undefined;
+  try {
+    const config = loadOpenCodeConfig();
+    if (config.enabled) {
+      openCode = new OpenCodeServerManager(config);
+      openCodeSessions = new OpenCodeSessionTools(config, openCode, sessionKey);
+    }
+  } catch (error) {
+    console.error(chalk.yellow(`OpenCode disabled: ${(error as Error).message}`));
+  }
+  const rpcHandler = new RpcHandler(sandbox, permissions, openCode, openCodeSessions);
 
   // Print startup banner
   printBanner(sessionKey, sandbox.getCanonicalCwd(), options.autoApprove, options.relay);
@@ -63,9 +97,13 @@ function main(): void {
   client.connect();
 
   // Clean shutdown
-  const shutdown = () => {
+  let shuttingDown = false;
+  const shutdown = async () => {
+    if (shuttingDown) return;
+    shuttingDown = true;
     console.log(chalk.dim('\nExiting LocalWriteAgent-MCP listener...'));
     client.close();
+    await openCode?.stop();
     process.exit(0);
   };
 
@@ -73,4 +111,7 @@ function main(): void {
   process.on('SIGTERM', shutdown);
 }
 
-main();
+void main().catch((error: Error) => {
+  console.error(chalk.red(error.message));
+  process.exitCode = 1;
+});

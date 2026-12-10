@@ -8,14 +8,22 @@ import { executePatchFile } from './tools/patchFile.js';
 import { executeDeleteFile } from './tools/deleteFile.js';
 import { executeRequestFolderAccess } from './tools/requestFolder.js';
 import { promptQueue } from './prompt/interactive.js';
+import type { OpenCodeServerManager } from './opencode/server-manager.js';
+import { openCodeDiscovery, openCodeError, openCodeHealth } from './opencode/tools.js';
+import type { OpenCodeSessionTools } from './opencode/session-tools.js';
 
 export class RpcHandler {
   private sandbox: SandboxManager;
   private permissions: PermissionEngine;
 
-  constructor(sandbox: SandboxManager, permissions: PermissionEngine) {
+  constructor(sandbox: SandboxManager, permissions: PermissionEngine, private readonly openCode?: OpenCodeServerManager,
+    private readonly openCodeSessions?: OpenCodeSessionTools) {
     this.sandbox = sandbox;
     this.permissions = permissions;
+  }
+
+  public hasOpenCode(): boolean {
+    return this.openCode !== undefined;
   }
 
   public cancelRequest(requestId: string | number): void {
@@ -29,6 +37,32 @@ export class RpcHandler {
 
     try {
       switch (toolName) {
+        case 'opencode_health':
+          return await openCodeHealth(this.openCode, () => this.openCodeSessions?.activeTasks() ?? Promise.resolve(0));
+
+        case 'opencode_list_agents':
+        case 'opencode_list_models':
+          return await openCodeDiscovery(toolName, args, this.openCode);
+
+        case 'opencode_create_session':
+        case 'opencode_list_sessions':
+        case 'opencode_get_session':
+        case 'opencode_close_session':
+        case 'opencode_run_task':
+        case 'opencode_run_tests':
+        case 'opencode_get_status':
+        case 'opencode_get_progress':
+        case 'opencode_abort_task':
+        case 'opencode_get_result':
+        case 'opencode_get_logs':
+        case 'opencode_get_diff':
+        case 'opencode_get_usage':
+        case 'opencode_retry_task':
+        case 'opencode_compact_context':
+          return this.openCodeSessions
+            ? await this.openCodeSessions.handle(toolName, args)
+            : openCodeError('OPENCODE_DISABLED', 'OpenCode is disabled on the local CLI.');
+
         case 'list_tree':
           return await executeListTree(
             args as { dir_path?: string; max_depth?: number },

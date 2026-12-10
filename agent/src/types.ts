@@ -38,4 +38,5 @@ export interface CliOptions {
   filter: boolean;
   relay: string;
   key?: string;
+  opencodeReview?: string;
 }

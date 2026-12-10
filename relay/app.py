@@ -121,7 +121,9 @@ class SessionRegistry:
             return False
         return len(set(key)) >= 8
 
-    def register(self, key: str, ws: WebSocket, remote_ip: str) -> Tuple[bool, str, int]:
+    def register(
+        self, key: str, ws: WebSocket, remote_ip: str, opencode: bool = False, opencode_tests: bool = False,
+    ) -> Tuple[bool, str, int]:
         if not self.is_valid_key(key):
             return False, "Invalid key format or low entropy. Key must be 10 uppercase alphanumeric chars with >= 8 distinct characters.", 4000
 
@@ -138,6 +140,8 @@ class SessionRegistry:
             "remote_ip": remote_ip,
             "last_active": now,
             "last_pong": now,
+            "opencode": opencode,
+            "opencode_tests": opencode and opencode_tests,
         }
         return True, "", 1000
 
@@ -150,6 +154,10 @@ class SessionRegistry:
 
     def has(self, key: str) -> bool:
         return key in self._sessions
+
+    def supports_opencode(self, key: str, tool_name: str) -> bool:
+        capability = "opencode_tests" if tool_name == "opencode_run_tests" else "opencode"
+        return self._metadata.get(key, {}).get(capability, False)
 
     def count(self) -> int:
         return len(self._sessions)
@@ -305,7 +313,8 @@ class RpcDispatcher:
             return
 
         req_id = str(payload.get("id"))
-        if req_id not in self._pending:
+        pending = self._pending.get(req_id)
+        if pending is None or pending[1] != session_key:
             return
 
         future, s_key, tool_name, start_time = self._pending.pop(req_id)
@@ -439,6 +448,89 @@ MCP_TOOLS = [
 MCP_TOOLS_SHA256 = hashlib.sha256(
     json.dumps(MCP_TOOLS, sort_keys=True, separators=(",", ":")).encode("utf-8")
 ).hexdigest()
+
+def opencode_tool(
+    name: str, description: str, pageable: bool = False,
+    session_fields: Optional[Dict[str, Any]] = None, required: Tuple[str, ...] = (),
+) -> dict:
+    properties = {
+        "session_key": {"type": "string", "description": "10-character session key from local agent"},
+    }
+    if pageable:
+        properties["cursor"] = {"type": "string", "description": "Cursor returned by the previous discovery call"}
+    required_fields = ["session_key"]
+    if session_fields is not None:
+        properties["opencode_token"] = {"type": "string", "description": "Separate local OpenCode connector token"}
+        properties.update(session_fields)
+        required_fields.extend(("opencode_token", *required))
+    return {
+        "name": name,
+        "description": description,
+        "inputSchema": {
+            "type": "object",
+            "properties": properties,
+            "required": required_fields,
+        },
+    }
+
+
+OPENCODE_SESSION_ID = {"type": "string", "description": "OpenCode session ID"}
+OPENCODE_TASK_ID = {"type": "string"}
+
+OPENCODE_TOOLS = [
+    opencode_tool("opencode_health", "Check the local OpenCode installation and server status."),
+    opencode_tool("opencode_list_agents", "List discoverable agents from the local OpenCode server.", pageable=True),
+    opencode_tool("opencode_list_models", "List enabled chat models from the local OpenCode server.", pageable=True),
+    opencode_tool("opencode_create_session", "Create an OpenCode session bound to an approved directory.",
+                  session_fields={
+                      "working_dir": {"type": "string", "description": "Absolute local workspace path"},
+                      "title": {"type": "string"}, "agent": {"type": "string"},
+                      "provider": {"type": "string"}, "model": {"type": "string"},
+                  }, required=("working_dir",)),
+    opencode_tool("opencode_list_sessions", "List sessions owned by the current local connection.", pageable=True,
+                  session_fields={"status": {"type": "string", "enum": ["active", "closed", "all"]}}),
+    opencode_tool("opencode_get_session", "Get metadata and usage for an owned session.",
+                  session_fields={"session_id": OPENCODE_SESSION_ID}, required=("session_id",)),
+    opencode_tool("opencode_close_session", "Archive or explicitly delete an owned OpenCode session.",
+                  session_fields={"session_id": OPENCODE_SESSION_ID, "mode": {"type": "string", "enum": ["archive", "delete"]}},
+                  required=("session_id",)),
+    opencode_tool("opencode_run_task", "Queue a task in an isolated Docker workspace.",
+                  session_fields={
+                      "session_id": OPENCODE_SESSION_ID, "description": {"type": "string"}, "plan": {"type": "string"},
+                      "acceptance_criteria": {"type": "array", "items": {"type": "string"}},
+                      "constraints": {"type": "array", "items": {"type": "string"}},
+                      "agent": {"type": "string"}, "provider": {"type": "string"}, "model": {"type": "string"},
+                      "idempotency_key": {"type": "string"},
+                      "budget": {"type": "object", "properties": {
+                          "max_tokens": {"type": "integer"}, "max_cost_usd": {"type": "number"},
+                      }},
+                  }, required=("session_id", "description")),
+    opencode_tool("opencode_get_status", "Check an owned task status.",
+                  session_fields={"task_id": OPENCODE_TASK_ID}, required=("task_id",)),
+    opencode_tool("opencode_get_progress", "Read incremental progress for an owned task.",
+                  session_fields={"task_id": OPENCODE_TASK_ID, "since_seq": {"type": "integer"}, "limit": {"type": "integer"}},
+                  required=("task_id",)),
+    opencode_tool("opencode_abort_task", "Request cancellation of an owned task.",
+                  session_fields={"task_id": OPENCODE_TASK_ID}, required=("task_id",)),
+    opencode_tool("opencode_get_result", "Read the summary of a finished owned task.",
+                  session_fields={"task_id": OPENCODE_TASK_ID}, required=("task_id",)),
+    opencode_tool("opencode_get_logs", "Read redacted test output for an owned task.", pageable=True,
+                  session_fields={"task_id": OPENCODE_TASK_ID}, required=("task_id",)),
+    opencode_tool("opencode_get_diff", "Read the isolated diff for an owned task or session.", pageable=True,
+                  session_fields={"session_id": OPENCODE_SESSION_ID, "task_id": OPENCODE_TASK_ID}),
+    opencode_tool("opencode_get_usage", "Read token usage for an owned session or task.",
+                  session_fields={"session_id": OPENCODE_SESSION_ID, "task_id": OPENCODE_TASK_ID}),
+    opencode_tool("opencode_retry_task", "Queue a new attempt for a failed or cancelled task.",
+                  session_fields={"task_id": OPENCODE_TASK_ID, "extra_instructions": {"type": "string"},
+                                  "allow_partial_changes": {"type": "boolean"}}, required=("task_id",)),
+    opencode_tool("opencode_compact_context", "Request native compaction for an idle Docker session.",
+                  session_fields={"session_id": OPENCODE_SESSION_ID}, required=("session_id",)),
+]
+OPENCODE_TESTS_TOOL = opencode_tool(
+    "opencode_run_tests", "Queue locally configured checks in an offline Docker copy without using a model.",
+    session_fields={"session_id": OPENCODE_SESSION_ID}, required=("session_id",),
+)
+OPENCODE_TOOL_NAMES = {tool["name"] for tool in [*OPENCODE_TOOLS, OPENCODE_TESTS_TOOL]}
 
 # ---------------------------------------------------------------------------
 # MCP Session Storage (Streamable HTTP spec compliance) (H5)
@@ -586,7 +678,9 @@ async def websocket_tunnel(websocket: WebSocket):
         )
         return
 
-    success, reason, close_code = session_registry.register(key, websocket, client_ip)
+    opencode = headers.get("x-localwriteagent-opencode") == "1"
+    opencode_tests = opencode and headers.get("x-localwriteagent-opencode-tests") == "1"
+    success, reason, close_code = session_registry.register(key, websocket, client_ip, opencode, opencode_tests)
     if not success:
         logger.warning(f"[WSS] Rejected session_hash '{s_hash}' from {client_ip}: {reason}")
         await websocket.close(code=close_code, reason=reason)
@@ -602,6 +696,8 @@ async def websocket_tunnel(websocket: WebSocket):
                 "params": {
                     "tools": MCP_TOOLS,
                     "sha256": MCP_TOOLS_SHA256,
+                    **({"opencode_tools": OPENCODE_TOOLS} if opencode else {}),
+                    **({"opencode_tests": OPENCODE_TESTS_TOOL} if opencode_tests else {}),
                 },
             }
         )
@@ -644,6 +740,7 @@ async def websocket_tunnel(websocket: WebSocket):
 
 
 @app.post("/mcp")
+@app.post("/mcp/opencode")
 async def mcp_post_handler(request: Request):
     headers = {k.lower(): v for k, v in request.headers.items()}
     client_ip = get_client_ip(headers, request.client.host if request.client else "unknown")
@@ -666,6 +763,7 @@ async def mcp_post_handler(request: Request):
 
     method = body.get("method")
     req_id = body.get("id")
+    is_opencode = request.url.path.endswith("/mcp/opencode")
 
     # 1. initialize
     if method == "initialize":
@@ -710,7 +808,7 @@ async def mcp_post_handler(request: Request):
                 "jsonrpc": "2.0",
                 "id": req_id,
                 "result": {
-                    "tools": MCP_TOOLS,
+                    "tools": [*OPENCODE_TOOLS, OPENCODE_TESTS_TOOL] if is_opencode else MCP_TOOLS,
                 },
             }
         )
@@ -720,6 +818,18 @@ async def mcp_post_handler(request: Request):
         params = body.get("params", {})
         tool_name = params.get("name", "")
         args = params.get("arguments", {})
+        if not isinstance(tool_name, str):
+            return JSONResponse(content={
+                "jsonrpc": "2.0", "id": req_id,
+                "error": {"code": -32602, "message": "Tool name must be a string"},
+            })
+        if (is_opencode and tool_name not in OPENCODE_TOOL_NAMES) or (
+            not is_opencode and tool_name.startswith("opencode_")
+        ):
+            return JSONResponse(content={
+                "jsonrpc": "2.0", "id": req_id,
+                "error": {"code": -32602, "message": "Tool unavailable on this connector"},
+            })
         session_key = str(args.get("session_key", "")).upper()
         s_hash = hash_key(session_key)
 
@@ -755,6 +865,15 @@ async def mcp_post_handler(request: Request):
             )
 
         rate_limiter.reset(client_ip)
+        if is_opencode and not session_registry.supports_opencode(session_key, tool_name):
+            return JSONResponse(content={
+                "jsonrpc": "2.0", "id": req_id,
+                "result": {"isError": True, "content": [{"type": "text", "text": json.dumps({
+                    "code": "OPENCODE_DISABLED",
+                    "message": "The local CLI has not enabled this OpenCode tool.",
+                    "retryable": False,
+                })}]},
+            })
         tool_result = await dispatcher.dispatch_tool(session_key, tool_name, args)
 
         return JSONResponse(
@@ -788,6 +907,11 @@ async def mcp_get_handler():
     )
 
 
+@app.get("/mcp/opencode")
+async def opencode_get_handler():
+    return Response(status_code=405, headers={"Allow": "POST, DELETE"})
+
+
 @app.get("/mcp/tools")
 async def mcp_tools_manifest():
     return JSONResponse(
@@ -799,6 +923,7 @@ async def mcp_tools_manifest():
 
 
 @app.delete("/mcp")
+@app.delete("/mcp/opencode")
 async def mcp_delete_handler(request: Request):
     headers = {k.lower(): v for k, v in request.headers.items()}
     mcp_sid = headers.get("mcp-session-id")

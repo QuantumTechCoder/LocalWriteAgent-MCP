@@ -13,6 +13,7 @@ export function parseCliArgs(): CliOptions {
     .option('-f, --filter', 'Enable Edit Filter Mode (now enabled by default)', true)
     .option('-r, --relay <url>', 'WebSocket relay URL', process.env.RELAY_URL || 'wss://quantumtechcoder-claudelocalwrite-mcp.hf.space')
     .option('-k, --key <key>', 'Specify an existing 10-character session key (must have at least 8 distinct characters)')
+    .option('--opencode-review <session-id>', 'Review an isolated OpenCode session diff and confirm applying it locally')
     .parse(process.argv);
 
   const opts = program.opts();
@@ -24,5 +25,6 @@ export function parseCliArgs(): CliOptions {
     filter: !autoApprove,
     relay: String(opts.relay),
     key: opts.key ? String(opts.key).toUpperCase() : undefined,
+    opencodeReview: opts.opencodeReview,
   };
 }
