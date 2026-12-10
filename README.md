@@ -74,13 +74,15 @@ Keep the terminal open for approval prompts. Wait for `Connected to relay` and `
 
 In Claude.ai, open **Settings → Connectors** and add a custom connector using `https://mcp.example.com/mcp`. Use Streamable HTTP if prompted. Ask Claude to call `list_tree` with your listener's `session_key` to verify that the request reaches your project. File writes and patches show a diff in the listener terminal before approval.
 
+Starting a new project? Follow the [Git and no-Git quickstart](docs/opencode/SETUP.md) for complete commands and Claude.ai prompts.
+
 ## Use OpenCode
 
 Add a separate Claude.ai connector using `https://mcp.example.com/mcp/opencode`. On the listener machine, follow the [OpenCode setup guide](docs/opencode/SETUP.md) to enable Docker tasks, approve the Git repository path, and set `LOCALWRITEAGENT_OPENCODE_TOKEN` before starting the CLI. OpenCode session and task tools use both `session_key` and `opencode_token`.
 
 - **Run a coding task:** Configure a provider inside the session's Docker worker. Call `opencode_run_task` with the session ID and the worker's `provider` and `model`. Poll `opencode_get_status`, then read `opencode_get_result` and `opencode_get_diff`.
 - **Verify staged changes:** Set [`dockerTest`](docs/opencode/CONFIG.md) locally. Call `opencode_run_tests` with the same session ID, then read `opencode_get_result` and `opencode_get_logs` using the new task ID. The configured command runs in an offline Docker copy without a model call.
-- **Apply the changes:** Follow the [local diff review instructions](docs/opencode/SETUP.md#run-tasks-with-docker).
+- **Apply the changes:** Follow the [local diff review instructions](docs/opencode/SETUP.md#5-run-a-task-and-apply-the-staged-diff).
 
 If the public `/health` works but Claude reports no local agent, check that the listener shows `Connected to relay` for the same hostname and that Claude is using its current key. If `opencode_run_tests` is listed but returns `OPENCODE_DISABLED`, confirm OpenCode is enabled locally and restart the listener after rebuilding it from the updated checkout. If the tool is missing from discovery, update and rebuild the relay with `docker compose up -d --build --wait`.
 
@@ -156,7 +158,7 @@ Report the exit code and relevant log output. If the request is rejected
 before returning a task ID, report the error instead of reading old logs.
 ```
 
-Once you have reviewed the results, apply the staged changes from your own terminal using the [local diff review command](docs/opencode/SETUP.md#run-tasks-with-docker).
+Once you have reviewed the results, apply the staged changes from your own terminal using the [local diff review command](docs/opencode/SETUP.md#5-run-a-task-and-apply-the-staged-diff).
 
 ## Security model
 
