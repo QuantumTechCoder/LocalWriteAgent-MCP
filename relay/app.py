@@ -121,7 +121,9 @@ class SessionRegistry:
             return False
         return len(set(key)) >= 8
 
-    def register(self, key: str, ws: WebSocket, remote_ip: str, opencode: bool = False) -> Tuple[bool, str, int]:
+    def register(
+        self, key: str, ws: WebSocket, remote_ip: str, opencode: bool = False, opencode_tests: bool = False,
+    ) -> Tuple[bool, str, int]:
         if not self.is_valid_key(key):
             return False, "Invalid key format or low entropy. Key must be 10 uppercase alphanumeric chars with >= 8 distinct characters.", 4000
 
@@ -139,6 +141,7 @@ class SessionRegistry:
             "last_active": now,
             "last_pong": now,
             "opencode": opencode,
+            "opencode_tests": opencode and opencode_tests,
         }
         return True, "", 1000
 
@@ -152,8 +155,9 @@ class SessionRegistry:
     def has(self, key: str) -> bool:
         return key in self._sessions
 
-    def supports_opencode(self, key: str) -> bool:
-        return self._metadata.get(key, {}).get("opencode", False)
+    def supports_opencode(self, key: str, tool_name: str) -> bool:
+        capability = "opencode_tests" if tool_name == "opencode_run_tests" else "opencode"
+        return self._metadata.get(key, {}).get(capability, False)
 
     def count(self) -> int:
         return len(self._sessions)
@@ -522,7 +526,11 @@ OPENCODE_TOOLS = [
     opencode_tool("opencode_compact_context", "Request native compaction for an idle Docker session.",
                   session_fields={"session_id": OPENCODE_SESSION_ID}, required=("session_id",)),
 ]
-OPENCODE_TOOL_NAMES = {tool["name"] for tool in OPENCODE_TOOLS}
+OPENCODE_TESTS_TOOL = opencode_tool(
+    "opencode_run_tests", "Queue locally configured checks in an offline Docker copy without using a model.",
+    session_fields={"session_id": OPENCODE_SESSION_ID}, required=("session_id",),
+)
+OPENCODE_TOOL_NAMES = {tool["name"] for tool in [*OPENCODE_TOOLS, OPENCODE_TESTS_TOOL]}
 
 # ---------------------------------------------------------------------------
 # MCP Session Storage (Streamable HTTP spec compliance) (H5)
@@ -671,7 +679,8 @@ async def websocket_tunnel(websocket: WebSocket):
         return
 
     opencode = headers.get("x-localwriteagent-opencode") == "1"
-    success, reason, close_code = session_registry.register(key, websocket, client_ip, opencode)
+    opencode_tests = opencode and headers.get("x-localwriteagent-opencode-tests") == "1"
+    success, reason, close_code = session_registry.register(key, websocket, client_ip, opencode, opencode_tests)
     if not success:
         logger.warning(f"[WSS] Rejected session_hash '{s_hash}' from {client_ip}: {reason}")
         await websocket.close(code=close_code, reason=reason)
@@ -688,6 +697,7 @@ async def websocket_tunnel(websocket: WebSocket):
                     "tools": MCP_TOOLS,
                     "sha256": MCP_TOOLS_SHA256,
                     **({"opencode_tools": OPENCODE_TOOLS} if opencode else {}),
+                    **({"opencode_tests": OPENCODE_TESTS_TOOL} if opencode_tests else {}),
                 },
             }
         )
@@ -798,7 +808,7 @@ async def mcp_post_handler(request: Request):
                 "jsonrpc": "2.0",
                 "id": req_id,
                 "result": {
-                    "tools": OPENCODE_TOOLS if is_opencode else MCP_TOOLS,
+                    "tools": [*OPENCODE_TOOLS, OPENCODE_TESTS_TOOL] if is_opencode else MCP_TOOLS,
                 },
             }
         )
@@ -855,12 +865,12 @@ async def mcp_post_handler(request: Request):
             )
 
         rate_limiter.reset(client_ip)
-        if is_opencode and not session_registry.supports_opencode(session_key):
+        if is_opencode and not session_registry.supports_opencode(session_key, tool_name):
             return JSONResponse(content={
                 "jsonrpc": "2.0", "id": req_id,
                 "result": {"isError": True, "content": [{"type": "text", "text": json.dumps({
                     "code": "OPENCODE_DISABLED",
-                    "message": "OpenCode is disabled on the local CLI.",
+                    "message": "The local CLI has not enabled this OpenCode tool.",
                     "retryable": False,
                 })}]},
             })

@@ -130,3 +130,25 @@ test('a restarted runner attaches to the recorded prompt without submitting it a
   assert.match((await runner.diff(taskId, 0)).diff_text, /\+after/);
   assert.equal((await runner.logs(taskId, 0)).text, 'verified after restart');
 });
+
+test('manual verification runs the configured checks without submitting a model turn', async (t) => {
+  const dataDir = await mkdtemp(path.join(os.tmpdir(), 'lwa-checks-'));
+  t.after(() => rm(dataDir, { recursive: true, force: true }));
+  const runner = new TaskRunner(validateOpenCodeConfig({ dataDir }), 'OWNERA1234', async () => ({
+    backend: {
+      prepareTask: async () => { assert.fail('Verification must not prepare a model turn'); },
+      runTurn: async () => { assert.fail('Verification must not call a model'); },
+      interrupt: async () => { assert.fail('Verification must not interrupt the agent'); },
+    },
+    test: async () => ({ status: 'completed', exitCode: 0, output: 'HTTP checks passed' }),
+    stop: async () => {},
+  }));
+  const task = await runner.submitVerification({ sessionId: 'ses_one', workingDir: dataDir });
+  assert.equal(task.status, 'PENDING');
+  await state(runner, task.task_id, 'COMPLETED');
+  const result = await runner.result(task.task_id);
+  assert.deepEqual(result.changed_files, []);
+  assert.equal(result.token_usage.task, null);
+  assert.deepEqual(result.tests.commands.map((command) => command.exit_code), [0]);
+  assert.equal((await runner.logs(task.task_id, 0)).text, 'HTTP checks passed');
+});

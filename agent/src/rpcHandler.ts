@@ -49,6 +49,7 @@ export class RpcHandler {
         case 'opencode_get_session':
         case 'opencode_close_session':
         case 'opencode_run_task':
+        case 'opencode_run_tests':
         case 'opencode_get_status':
         case 'opencode_get_progress':
         case 'opencode_abort_task':

@@ -13,7 +13,7 @@ import { openCodeError, openCodeJson } from './tools.js';
 import { DirectoryNotAllowed, resolveWorkspace } from './workspace-guard.js';
 
 type SessionTool = 'opencode_create_session' | 'opencode_list_sessions' | 'opencode_get_session' | 'opencode_close_session' |
-  'opencode_get_diff' | 'opencode_compact_context' | 'opencode_get_usage';
+  'opencode_get_diff' | 'opencode_compact_context' | 'opencode_get_usage' | 'opencode_run_tests';
 type TaskTool = 'opencode_run_task' | 'opencode_get_status' | 'opencode_get_progress' | 'opencode_abort_task' |
   'opencode_get_result' | 'opencode_get_logs' | 'opencode_retry_task';
 type Input = Record<string, unknown>;
@@ -113,6 +113,18 @@ export class OpenCodeSessionTools {
       if (name === 'opencode_create_session') return await this.create(args);
       const record = await this.store.get(args.session_id);
       if (!record) return notFound();
+      if (name === 'opencode_run_tests') {
+        if (record.status === 'closed') return openCodeError('SESSION_CLOSED', 'OpenCode session is closed.');
+        if (record.execution !== 'docker' || !this.config.dockerTasks || !this.config.dockerTest) {
+          return openCodeError('TEST_EXECUTION_UNAVAILABLE', 'Configure local Docker checks for this workspace first.');
+        }
+        if (Object.keys(args).some((key) => !['session_key', 'opencode_token', 'session_id'].includes(key))) {
+          return openCodeError('INVALID_STATE', 'Only the owned session is accepted; checks are configured locally.');
+        }
+        if (this.closing.has(record.sessionId)) return openCodeError('SESSION_BUSY', 'The session is being closed.');
+        await this.checkBoundDirectory(record.workingDir);
+        return openCodeJson(await this.tasks.submitVerification(record));
+      }
       if (name === 'opencode_get_diff') return await this.diff(record, args.cursor);
       if (name === 'opencode_compact_context') {
         if (record.status === 'closed') return openCodeError('SESSION_CLOSED', 'OpenCode session is closed.');
@@ -234,7 +246,7 @@ export class OpenCodeSessionTools {
       `## Task\n${description}`,
       `## Implementation plan\n${plan ?? 'none'}`,
       `## Acceptance criteria\n${criteria?.map((item) => `- ${item}`).join('\n') ?? 'none'}`,
-      `## Constraints\nWork only in /workspace. Do not access secrets or publish changes. Shell is disabled in this worker. The launcher runs any configured test separately after your turn.\n${constraints?.map((item) => `- ${item}`).join('\n') ?? ''}`,
+      `## Constraints\nWork only in /workspace. Do not access secrets or publish changes. Shell is disabled in this worker. Configured checks run separately from your turn.\n${constraints?.map((item) => `- ${item}`).join('\n') ?? ''}`,
       '## Final response\nEnd with a single <final_report> block containing JSON with summary, acceptance_criteria (criterion, status, evidence), warnings, blockers, and next_actions. Status is met, not_met, or unknown. Report only what you actually verified.',
     ];
     const budget = this.budget(args.budget);

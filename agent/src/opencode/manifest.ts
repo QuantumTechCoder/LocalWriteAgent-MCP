@@ -68,3 +68,10 @@ const tools: McpToolDefinition[] = [
 export function verifyOpenCodeManifest(value: unknown): boolean {
   return Array.isArray(value) && canonicalJsonStringify(value) === canonicalJsonStringify(tools);
 }
+
+const testsTool = sessionTool('opencode_run_tests', 'Queue locally configured checks in an offline Docker copy without using a model.',
+  { session_id }, ['session_id']);
+
+export function verifyOpenCodeTestsManifest(value: unknown): boolean {
+  return canonicalJsonStringify(value) === canonicalJsonStringify(testsTool);
+}

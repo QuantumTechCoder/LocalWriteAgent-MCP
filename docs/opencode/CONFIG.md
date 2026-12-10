@@ -5,7 +5,7 @@ Settings are read from `~/.localwriteagent/config.json`, under `opencode`. See [
 | Setting | Default / behavior |
 | --- | --- |
 | `enabled`, `allowedDirectories` | `false`, `[]`. Enable locally and list approved absolute roots. Docker sessions require an existing Git repository root. |
-| `dockerTasks`, `dockerTest` | `false`, `null`. Enable a worker per new session. Optionally set `dockerTest` to an object with a digest-pinned `image` and a `command` argv array. The image must already be present; network access is disabled and there is no automatic dependency install. |
+| `dockerTasks`, `dockerTest` | `false`, `null`. Enable a worker per new session. Optionally set `dockerTest` with a digest-pinned `image` (or full local image ID), a `command` argv array, and `auto` (default `true`). The image must already be present and contain dependencies; the test container is offline. Set `auto: false` to run checks only when requested. |
 | `binaryPath`, `serverUrl`, `autoStart`, `port` | Search PATH, managed server, `true`, OS-allocated. Explicit `serverUrl` requires a loopback HTTP(S) origin and supports health only. |
 | `defaultAgent`, `defaultProvider`, `defaultModel` | `build`, `null`, `null`. Supply provider and model together if setting a default. Isolated task roles: `build`, `plan`, `lwa-review` (`review`), `lwa-general` (`general`). |
 | `maxConcurrentTasks`, `queueWhenBusy` | `2`, `true`. One active task per session; a runner queues concurrent tasks for the same directory. |

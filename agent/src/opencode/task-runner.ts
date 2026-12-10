@@ -14,6 +14,7 @@ type State = 'PENDING' | 'RUNNING' | 'WAITING_FOR_APPROVAL' | 'COMPLETED' | 'FAI
 type Progress = { seq: number; at: number; type: string; text: string };
 
 interface TaskRecord {
+  kind?: 'verification';
   task_id: string;
   session_id: string;
   directory: string;
@@ -78,11 +79,20 @@ export class TaskRunner {
 
   async submit(session: OwnedSession, prompt: string, agent: string, model: ModelInfo | null,
     idempotencyKey?: string, budget?: TaskBudget, retry_of?: string, criteria?: string[]) {
+    return await this.enqueue(session, { prompt, agent, model, idempotencyKey, budget, retry_of, criteria });
+  }
+
+  async submitVerification(session: OwnedSession) {
+    return await this.enqueue(session, { kind: 'verification', prompt: '', agent: session.agent, model: null });
+  }
+
+  private async enqueue(session: OwnedSession, input: Pick<TaskRecord,
+    'kind' | 'prompt' | 'agent' | 'model' | 'idempotencyKey' | 'budget' | 'retry_of' | 'criteria'>) {
     return await this.exclusive(async () => {
       await this.load();
-      if (idempotencyKey) {
+      if (input.idempotencyKey) {
         const prior = [...this.records.values()].find((task) =>
-          task.idempotencyKey === idempotencyKey && Date.now() - task.created < 86_400_000);
+          task.idempotencyKey === input.idempotencyKey && Date.now() - task.created < 86_400_000);
         if (prior) return { task_id: prior.task_id, status: prior.status };
       }
       const live = [...this.records.values()].filter((task) => !terminal(task));
@@ -94,10 +104,10 @@ export class TaskRunner {
       const id = randomUUID().replaceAll('-', '');
       const now = Date.now();
       const task: TaskRecord = {
+        ...input,
         task_id: `t_${id}`, session_id: session.sessionId, directory: session.workingDir,
-        status: 'PENDING', prompt, agent, model, idempotencyKey, messageId: `msg_${id}`,
+        status: 'PENDING', messageId: `msg_${id}`,
         created: now, updated: now, progress: [], history: [{ state: 'PENDING', at: now }],
-        budget, retry_of, criteria,
       };
       await this.save(task);
       this.records.set(task.task_id, task);
@@ -139,7 +149,11 @@ export class TaskRunner {
     return await this.exclusive(async () => {
       const task = await this.get(id);
       if (!terminal(task)) throw new TaskProblem('INVALID_STATE');
-      const report = task.report ?? taskReport(task.summary ?? '', task.criteria ?? []);
+      const verification = task.kind === 'verification';
+      const report = verification
+        ? { summary: task.status === 'COMPLETED' ? 'Configured checks passed.' : 'Configured checks did not pass.',
+          acceptance_criteria: [], warnings: [], blockers: [], next_actions: ['Use opencode_get_logs for test output.'] }
+        : task.report ?? taskReport(task.summary ?? '', task.criteria ?? []);
       return {
         task_id: task.task_id, session_id: task.session_id, status: task.status,
         summary: report.summary,
@@ -151,15 +165,15 @@ export class TaskRunner {
         },
         acceptance_criteria: report.acceptance_criteria,
         warnings: [
-          ...(!task.files ? ['TASK_DIFF_UNAVAILABLE'] : []),
+          ...(!task.files && !verification ? ['TASK_DIFF_UNAVAILABLE'] : []),
           ...((task.files?.length ?? 0) > 50 ? ['CHANGED_FILES_TRUNCATED'] : []),
-          ...(!task.usage ? ['TASK_USAGE_UNAVAILABLE'] : []),
+          ...(!task.usage && !verification ? ['TASK_USAGE_UNAVAILABLE'] : []),
           ...(task.budget?.maxCost != null && task.usage?.cost_usd == null ? ['COST_BUDGET_UNENFORCEABLE'] : []),
           ...report.warnings,
         ],
         blockers: [...(task.error ? [task.error] : []), ...report.blockers],
         token_usage: { task: task.usage ?? null, session: task.sessionUsage ?? null },
-        next_actions: [...report.next_actions, 'Use opencode_get_diff to review staged edits.'],
+        next_actions: verification ? report.next_actions : [...report.next_actions, 'Use opencode_get_diff to review staged edits.'],
       };
     });
   }
@@ -185,7 +199,9 @@ export class TaskRunner {
   async retryInput(id: unknown) {
     return await this.exclusive(async () => {
       const task = await this.get(id);
-      if (task.status !== 'FAILED' && task.status !== 'CANCELLED') throw new TaskProblem('INVALID_STATE');
+      if (task.kind === 'verification' || (task.status !== 'FAILED' && task.status !== 'CANCELLED')) {
+        throw new TaskProblem('INVALID_STATE');
+      }
       return {
         taskId: task.task_id, sessionId: task.session_id, prompt: task.prompt, agent: task.agent,
         model: task.model, budget: task.budget, criteria: task.criteria,
@@ -238,12 +254,15 @@ export class TaskRunner {
     let connection: Awaited<ReturnType<TaskRunner['connect']>> | undefined;
     let outcome: TaskTurn | null = null;
     let blocker: string | undefined;
-    let started = recover;
+    const verification = task.kind === 'verification';
+    let started = recover && !verification;
     let checkpoint: Awaited<ReturnType<typeof checkpointCheckout>> | undefined;
     try {
       connection = await this.connectWithRecovery(task.session_id, signal, recover);
       signal.throwIfAborted();
-      if (recover) {
+      if (verification) {
+        if (!connection.test && !task.tests) throw new TaskProblem('TEST_EXECUTION_UNAVAILABLE');
+      } else if (recover) {
         checkpoint = await connection.checkpoint?.(task.task_id, true);
         outcome = await connection.backend.recoverTurn(task.session_id, task.messageId, signal,
           (type, text) => this.append(task, type, text), task.budget);
@@ -259,14 +278,15 @@ export class TaskRunner {
         outcome = await connection.backend.runTurn(task.session_id, task.messageId, task.prompt, signal,
           (type, text) => this.append(task, type, text), task.budget);
       }
-      if (task.budget && outcome.usage && exceedsBudget(outcome.usage, task.budget)) blocker = 'BUDGET_EXCEEDED';
-      if (!blocker && outcome.outcome === 'succeeded' && !task.tests) {
+      if (task.budget && outcome?.usage && exceedsBudget(outcome.usage, task.budget)) blocker = 'BUDGET_EXCEEDED';
+      if (!blocker && (verification || (outcome?.outcome === 'succeeded' && this.config.dockerTest?.auto !== false)) && !task.tests) {
         if (task.testStarted) {
           blocker = 'TEST_OUTCOME_UNKNOWN';
         } else if (connection.test) {
           task.testStarted = true;
           await this.append(task, 'test', 'Running the locally configured test in an offline container.');
           const result = await connection.test(signal);
+          signal.throwIfAborted();
           task.tests = { ...result, output: redactOpenCode(result.output) };
           await this.exclusive(() => this.save(task));
         }
@@ -307,7 +327,8 @@ export class TaskRunner {
       if (outcome?.summary) task.report = taskReport(outcome.summary, task.criteria ?? []);
       if (outcome?.usage) task.usage = outcome.usage;
       const state = blocker ? 'FAILED' : cancel.signal.aborted || outcome?.outcome === 'interrupted'
-        ? 'CANCELLED' : outcome?.outcome === 'succeeded' ? 'COMPLETED' : 'FAILED';
+        ? 'CANCELLED' : (verification && task.tests?.status === 'completed') || outcome?.outcome === 'succeeded'
+          ? 'COMPLETED' : 'FAILED';
       try {
         await this.transition(task, state, blocker);
         await checkpoint?.dispose().catch(() => {});

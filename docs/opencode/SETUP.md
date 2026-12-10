@@ -39,6 +39,8 @@ npm run start:agent -- --key YOUR_EXISTING_SESSION_KEY --opencode-review YOUR_SE
 
 Answer `Y` to apply the displayed patch. Declining or timing out preserves the original checkout. Git rejects patches whose context conflicts with the current checkout. This updates working files without staging a commit.
 
+To check the current staged workspace without asking a model to run again, configure `dockerTest` locally and call `opencode_run_tests` with the existing `session_id`, `session_key`, and `opencode_token`. Poll the returned `task_id` and read its logs as for a coding task. Only the locally configured command runs, on a disposable offline copy. `dockerTest.auto: false` leaves checks manual. This tool needs updated relay and CLI versions.
+
 To check a separately managed local server, set `opencode.serverUrl` to its HTTP(S) loopback origin and set `LOCALWRITEAGENT_OPENCODE_PASSWORD` in the CLI environment if that server uses Basic authentication. This mode only supports health. If the configured server is down, health reports it unavailable instead of launching a different server.
 
 If a CLI is forcibly killed during server startup, it can leave `startup.lock` in `opencode.dataDir`. Remove that file only after confirming that no LocalWriteAgent instance is starting an OpenCode process and that a previous process did not survive without its ownership record.

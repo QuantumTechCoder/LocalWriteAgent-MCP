@@ -4,7 +4,7 @@ import unittest
 
 from fastapi.testclient import TestClient
 
-from relay.app import app, MCP_TOOLS, MCP_TOOLS_SHA256, OPENCODE_TOOLS
+from relay.app import app, MCP_TOOLS, MCP_TOOLS_SHA256, OPENCODE_TOOLS, OPENCODE_TESTS_TOOL
 
 
 def rpc(method, params=None):
@@ -17,7 +17,7 @@ class OpenCodeConnectorTests(unittest.TestCase):
             legacy = client.post("/mcp", json=rpc("tools/list")).json()
             extension = client.post("/mcp/opencode", json=rpc("tools/list")).json()
             self.assertEqual(legacy["result"]["tools"], MCP_TOOLS)
-            self.assertEqual(extension["result"]["tools"], OPENCODE_TOOLS)
+            self.assertEqual(extension["result"]["tools"], [*OPENCODE_TOOLS, OPENCODE_TESTS_TOOL])
             wrong = client.post("/mcp", json=rpc("tools/call", {"name": "opencode_health"})).json()
             self.assertEqual(wrong["error"]["code"], -32602)
 
@@ -40,5 +40,27 @@ class OpenCodeConnectorTests(unittest.TestCase):
                 forwarded = ws.receive_json()
                 self.assertEqual(forwarded["params"]["name"], "opencode_health")
                 result = {"content": [{"type": "text", "text": '{"enabled":true}'}]}
+                ws.send_json({"jsonrpc": "2.0", "id": forwarded["id"], "result": result})
+                self.assertEqual(response.result(timeout=5).json()["result"], result)
+
+    def test_manual_tests_require_the_new_tunnel_capability(self):
+        key = "TESTKEY123"
+        headers = {"Authorization": f"Bearer {key}", "X-LocalWriteAgent-OpenCode": "1"}
+        call = rpc("tools/call", {"name": "opencode_run_tests", "arguments": {"session_key": key, "session_id": "ses_fixture"}})
+        with TestClient(app) as client:
+            with client.websocket_connect("/connect", headers=headers) as ws:
+                self.assertNotIn("opencode_tests", ws.receive_json()["params"])
+                disabled = client.post("/mcp/opencode", json=call).json()
+                self.assertTrue(disabled["result"]["isError"])
+
+            headers["X-LocalWriteAgent-OpenCode-Tests"] = "1"
+            with client.websocket_connect("/connect", headers=headers) as ws, ThreadPoolExecutor() as pool:
+                manifest = ws.receive_json()["params"]
+                self.assertEqual(manifest["opencode_tools"], OPENCODE_TOOLS)
+                self.assertEqual(manifest["opencode_tests"], OPENCODE_TESTS_TOOL)
+                response = pool.submit(client.post, "/mcp/opencode", json=call)
+                forwarded = ws.receive_json()
+                self.assertEqual(forwarded["params"]["name"], "opencode_run_tests")
+                result = {"content": [{"type": "text", "text": '{"status":"PENDING"}'}]}
                 ws.send_json({"jsonrpc": "2.0", "id": forwarded["id"], "result": result})
                 self.assertEqual(response.result(timeout=5).json()["result"], result)

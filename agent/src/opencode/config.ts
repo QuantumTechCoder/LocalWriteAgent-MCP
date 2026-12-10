@@ -6,7 +6,7 @@ const localData = path.join(os.homedir(), '.localwriteagent');
 const defaults = {
   enabled: false,
   dockerTasks: false,
-  dockerTest: null as { image: string; command: string[] } | null,
+  dockerTest: null as { image: string; command: string[]; auto?: boolean } | null,
   binaryPath: null as string | null,
   serverUrl: null as string | null,
   autoStart: true,
@@ -85,8 +85,9 @@ export function validateOpenCodeConfig(value: unknown): OpenCodeConfig {
   if (config.serverUrl !== null) config.serverUrl = loopbackUrl(config.serverUrl);
   if (config.dockerTest !== null) {
     const test = config.dockerTest;
-    if (!object(test) || Object.keys(test).some((key) => !['image', 'command'].includes(key)) ||
-        typeof test.image !== 'string' || !/^[a-z0-9][a-z0-9.\/:_-]*@sha256:[a-f0-9]{64}$/.test(test.image) ||
+    if (!object(test) || Object.keys(test).some((key) => !['image', 'command', 'auto'].includes(key)) ||
+        (test.auto !== undefined && typeof test.auto !== 'boolean') ||
+        typeof test.image !== 'string' || !/^(?:[a-z0-9][a-z0-9.\/:_-]*@)?sha256:[a-f0-9]{64}$/.test(test.image) ||
         !Array.isArray(test.command) || test.command.length === 0 || test.command.length > 40 ||
         !test.command.every((arg) => typeof arg === 'string' && arg.length <= 2000 && !arg.includes('\0')) ||
         !test.command[0]) invalid('dockerTest: expected a digest-pinned local image and an executable argument array');
