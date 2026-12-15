@@ -183,3 +183,61 @@ async function checkRecovery(t, scenario) {
   assert.equal(await status(), 'COMPLETED');
   assert.deepEqual(counts, { prompts: 1, starts: 1, turns: 1, checks: 1 });
 }
+
+test('owned session operations validate before prompting and require fresh approval before effects', async (t) => {
+  const { realpath } = await import('node:fs/promises');
+  const root = await realpath(await mkdtemp(path.join(os.tmpdir(), 'lwa-guard-')));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const config = validateOpenCodeConfig({ enabled: true, dockerTasks: true, allowedDirectories: [root], dataDir: root });
+  const key = 'KEYFIRST12';
+  const store = new SessionStore(root, key, true);
+  const session = { sessionId: 'ses_fixture', workingDir: root, createdAt: Date.now(), execution: 'docker',
+    agent: 'build', model: null, status: 'active' };
+  await store.save(session);
+  const args = { session_id: session.sessionId, opencode_token: 'a'.repeat(43) };
+  const tools = new OpenCodeSessionTools(config, {}, key, args.opencode_token);
+  const calls = [];
+  t.mock.method(tools, 'backend', async () => { calls.push('backend'); return null; });
+  t.mock.method(tools, 'close', async () => calls.push('close'));
+  t.mock.method(tools.tasks, 'submitVerification', async () => calls.push('verify'));
+  t.mock.method(tools.tasks, 'submit', async () => calls.push('submit'));
+  const request = async (name, input = {}, allow = false) => {
+    const result = await tools.handle('opencode_' + name, { ...args, ...input }, async (dir, effect) => {
+      calls.push([dir, effect]);
+      return allow;
+    });
+    return JSON.parse(result.content[0].text);
+  };
+  assert.equal((await request('get_session', { opencode_token: 'bad' })).code, 'OPENCODE_UNAUTHORIZED');
+  assert.equal((await request('get_usage', { session_id: 'ses_other' })).code, 'SESSION_NOT_FOUND');
+  assert.equal((await request('run_tests')).code, 'TEST_EXECUTION_UNAVAILABLE');
+  config.dockerTest = { image: 'local@sha256:' + '1'.repeat(64), command: ['test'] };
+  assert.equal((await request('run_tests', { command: 'other' })).code, 'INVALID_STATE');
+  assert.equal((await request('close_session', { mode: 'other' })).code, 'INVALID_STATE');
+  assert.equal((await request('run_task', { description: 'task', budget: [] })).code, 'INVALID_STATE');
+  const busy = t.mock.method(tools.tasks, 'sessionBusy', async () => true);
+  assert.equal((await request('compact_context')).code, 'SESSION_BUSY');
+  busy.mock.restore();
+  await store.save({ ...session, status: 'closed' });
+  assert.equal((await request('close_session')).closed, true);
+  assert.equal((await request('get_usage')).session, null);
+  assert.equal((await request('get_session')).session_id, session.sessionId);
+  assert.equal((await request('run_tests')).code, 'SESSION_CLOSED');
+  const operations = [
+    ['get_session'], ['get_usage'], ['run_tests'], ['compact_context'], ['run_task', { description: 'task' }],
+    ['close_session', {}, 'Archive this OpenCode session.'],
+    ['close_session', { mode: 'delete' }, 'Delete this OpenCode session.'],
+  ];
+  await store.save({ ...session, workingDir: path.join(root, 'moved') });
+  for (const [name, input] of operations) {
+    assert.equal((await request(name, input)).code, 'DIRECTORY_NOT_ALLOWED');
+  }
+  assert.deepEqual(calls, []);
+  await store.save(session);
+  for (const [name, input, effect] of operations) {
+    assert.equal((await request(name, input)).code, 'OPENCODE_PERMISSION_DENIED');
+    assert.deepEqual(calls.splice(0), [[root, effect]]);
+  }
+  await request('get_usage', {}, true);
+  assert.deepEqual(calls, [[root, undefined], 'backend']);
+});

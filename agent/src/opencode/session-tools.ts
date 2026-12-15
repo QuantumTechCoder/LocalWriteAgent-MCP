@@ -161,8 +161,7 @@ export class OpenCodeSessionTools {
           return openCodeError('INVALID_STATE', 'Only the owned session is accepted; checks are configured locally.');
         }
         if (this.closing.has(record.sessionId)) return openCodeError('SESSION_BUSY', 'The session is being closed.');
-        await this.checkBoundDirectory(record.workingDir);
-        if (!await approve(record.workingDir)) return denied();
+        if (!await this.approveBoundDirectory(record.workingDir, approve)) return denied();
         return openCodeJson(await this.tasks.submitVerification(record));
       }
       if (name === 'opencode_get_diff') return await this.diff(record, args.cursor);
@@ -172,8 +171,7 @@ export class OpenCodeSessionTools {
           return openCodeError('INVALID_STATE', 'Compaction is available for Docker sessions only.');
         }
         if (await this.tasks.sessionBusy(record.sessionId)) return openCodeError('SESSION_BUSY', 'The session has an active task.');
-        await this.checkBoundDirectory(record.workingDir);
-        if (!await approve(record.workingDir)) return denied();
+        if (!await this.approveBoundDirectory(record.workingDir, approve)) return denied();
         const backend = await this.backend(record);
         if (!backend) return openCodeError('OPENCODE_UNAVAILABLE', 'The session worker is unavailable.', true);
         return await backend.compactSession(record.sessionId) ? openCodeJson({ requested: true }) :
@@ -183,9 +181,8 @@ export class OpenCodeSessionTools {
         const mode = args.mode ?? 'archive';
         if (mode !== 'archive' && mode !== 'delete') return openCodeError('INVALID_STATE', 'Invalid close mode.');
         if (record.status === 'closed') return openCodeJson({ closed: true });
-        await this.checkBoundDirectory(record.workingDir);
         const effect = mode === 'delete' ? 'Delete this OpenCode session.' : 'Archive this OpenCode session.';
-        if (!await approve(record.workingDir, effect)) return denied();
+        if (!await this.approveBoundDirectory(record.workingDir, approve, effect)) return denied();
         return await this.close(record.sessionId, record.workingDir, mode);
       }
 
@@ -195,8 +192,7 @@ export class OpenCodeSessionTools {
         model: record.model?.model ?? null,
       };
       if (record.status !== 'closed') {
-        await this.checkBoundDirectory(record.workingDir);
-        if (!await approve(record.workingDir)) return denied();
+        if (!await this.approveBoundDirectory(record.workingDir, approve)) return denied();
         const backend = await this.backend(record);
         if (backend) usage = await backend.sessionUsage(record.sessionId);
       }
@@ -234,8 +230,7 @@ export class OpenCodeSessionTools {
     if (!record) return notFound();
     let session: TokenUsage | null = null;
     if (record.status !== 'closed') {
-      await this.checkBoundDirectory(record.workingDir);
-      if (!await approve(record.workingDir)) return denied();
+      if (!await this.approveBoundDirectory(record.workingDir, approve)) return denied();
       const backend = await this.backend(record);
       if (backend) session = await backend.sessionUsage(record.sessionId);
     }
@@ -406,6 +401,11 @@ export class OpenCodeSessionTools {
       })),
       next_cursor: offset + 20 < sessions.length ? String(offset + 20) : null,
     });
+  }
+
+  private async approveBoundDirectory(directory: string, approve: Approve, effect?: string): Promise<boolean> {
+    await this.checkBoundDirectory(directory);
+    return approve(directory, effect);
   }
 
   private async checkBoundDirectory(directory: string): Promise<void> {
