@@ -95,21 +95,34 @@ export class TaskRunner {
     return await this.enqueue(session, { kind: 'verification', prompt: '', agent: session.agent, model: null });
   }
 
+  async checkSubmission(session: OwnedSession, idempotencyKey?: string): Promise<void> {
+    await this.exclusive(async () => {
+      await this.load();
+      this.checkAvailability(session, idempotencyKey);
+    });
+  }
+
+  private checkAvailability(session: OwnedSession, idempotencyKey?: string) {
+    if (idempotencyKey) {
+      const prior = [...this.records.values()].find((task) =>
+        task.idempotencyKey === idempotencyKey && Date.now() - task.created < 86_400_000);
+      if (prior) return { task_id: prior.task_id, status: prior.status };
+    }
+    const live = [...this.records.values()].filter((task) => !terminal(task));
+    if (live.some((task) => task.session_id === session.sessionId)) throw new TaskProblem('SESSION_BUSY');
+    if (!this.config.queueWhenBusy &&
+        (live.length >= this.config.maxConcurrentTasks || live.some((task) => task.directory === session.workingDir))) {
+      throw new TaskProblem('DIRECTORY_BUSY');
+    }
+    return undefined;
+  }
+
   private async enqueue(session: OwnedSession, input: Pick<TaskRecord,
     'kind' | 'prompt' | 'agent' | 'model' | 'idempotencyKey' | 'budget' | 'retry_of' | 'criteria'>) {
     return await this.exclusive(async () => {
       await this.load();
-      if (input.idempotencyKey) {
-        const prior = [...this.records.values()].find((task) =>
-          task.idempotencyKey === input.idempotencyKey && Date.now() - task.created < 86_400_000);
-        if (prior) return { task_id: prior.task_id, status: prior.status };
-      }
-      const live = [...this.records.values()].filter((task) => !terminal(task));
-      if (live.some((task) => task.session_id === session.sessionId)) throw new TaskProblem('SESSION_BUSY');
-      if (!this.config.queueWhenBusy &&
-          (live.length >= this.config.maxConcurrentTasks || live.some((task) => task.directory === session.workingDir))) {
-        throw new TaskProblem('DIRECTORY_BUSY');
-      }
+      const prior = this.checkAvailability(session, input.idempotencyKey);
+      if (prior) return prior;
       const id = randomUUID().replaceAll('-', '');
       const now = Date.now();
       const task: TaskRecord = {

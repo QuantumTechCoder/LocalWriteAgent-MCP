@@ -215,9 +215,6 @@ test('owned session operations validate before prompting and require fresh appro
   assert.equal((await request('run_tests', { command: 'other' })).code, 'INVALID_STATE');
   assert.equal((await request('close_session', { mode: 'other' })).code, 'INVALID_STATE');
   assert.equal((await request('run_task', { description: 'task', budget: [] })).code, 'INVALID_STATE');
-  const busy = t.mock.method(tools.tasks, 'sessionBusy', async () => true);
-  assert.equal((await request('compact_context')).code, 'SESSION_BUSY');
-  busy.mock.restore();
   await store.save({ ...session, status: 'closed' });
   assert.equal((await request('close_session')).closed, true);
   assert.equal((await request('get_usage')).session, null);
@@ -240,4 +237,18 @@ test('owned session operations validate before prompting and require fresh appro
   }
   await request('get_usage', {}, true);
   assert.deepEqual(calls, [[root, undefined], 'backend']);
+
+  calls.length = 0;
+  tools.tasks.submit.mock.restore();
+  t.mock.method(tools.tasks, 'kick', () => {});
+  const pending = await tools.tasks.submit(session, 'work', 'build', null, 'existing');
+  const errors = [];
+  for (const name of ['compact_context', 'run_tests', 'close_session', 'run_task']) {
+    errors.push((await request(name, name === 'run_task' ? { description: 'task' } : {})).code);
+  }
+  assert.deepEqual(errors, Array(4).fill('SESSION_BUSY'));
+  assert.deepEqual(calls, []);
+  const replay = await request('run_task', { description: 'work', idempotency_key: 'existing' }, true);
+  assert.equal(replay.task_id, pending.task_id);
+  assert.deepEqual(calls, [[root, undefined]]);
 });

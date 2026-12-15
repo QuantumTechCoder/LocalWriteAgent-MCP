@@ -161,6 +161,7 @@ export class OpenCodeSessionTools {
           return openCodeError('INVALID_STATE', 'Only the owned session is accepted; checks are configured locally.');
         }
         if (this.closing.has(record.sessionId)) return openCodeError('SESSION_BUSY', 'The session is being closed.');
+        await this.tasks.checkSubmission(record);
         if (!await this.approveBoundDirectory(record.workingDir, approve)) return denied();
         return openCodeJson(await this.tasks.submitVerification(record));
       }
@@ -181,21 +182,19 @@ export class OpenCodeSessionTools {
         const mode = args.mode ?? 'archive';
         if (mode !== 'archive' && mode !== 'delete') return openCodeError('INVALID_STATE', 'Invalid close mode.');
         if (record.status === 'closed') return openCodeJson({ closed: true });
+        if (await this.tasks.sessionBusy(record.sessionId)) return openCodeError('SESSION_BUSY', 'The session has an active task.');
         const effect = mode === 'delete' ? 'Delete this OpenCode session.' : 'Archive this OpenCode session.';
         if (!await this.approveBoundDirectory(record.workingDir, approve, effect)) return denied();
         return await this.close(record.sessionId, record.workingDir, mode);
       }
 
-      let usage: TokenUsage = {
+      const current = await this.sessionUsage(record, approve);
+      if (current === false) return denied();
+      const usage: TokenUsage = current ?? {
         input: null, output: null, reasoning: null, cache_read: null, cache_write: null, total: null,
         cost_usd: null, cost_source: 'unavailable', provider: record.model?.provider ?? null,
         model: record.model?.model ?? null,
       };
-      if (record.status !== 'closed') {
-        if (!await this.approveBoundDirectory(record.workingDir, approve)) return denied();
-        const backend = await this.backend(record);
-        if (backend) usage = await backend.sessionUsage(record.sessionId);
-      }
       return openCodeJson({
         session_id: record.sessionId, working_dir: record.workingDir, agent: record.agent,
         model: record.model, tasks: [], usage, context: null,
@@ -224,16 +223,19 @@ export class OpenCodeSessionTools {
     });
   }
 
+  private async sessionUsage(record: OwnedSession, approve: Approve): Promise<TokenUsage | null | false> {
+    if (record.status === 'closed') return null;
+    if (!await this.approveBoundDirectory(record.workingDir, approve)) return false;
+    const backend = await this.backend(record);
+    return backend ? backend.sessionUsage(record.sessionId) : null;
+  }
+
   private async usage(args: Input, approve: Approve) {
     const task = args.task_id === undefined ? null : await this.tasks.usage(args.task_id);
     const record = await this.store.get(task?.sessionId ?? args.session_id);
     if (!record) return notFound();
-    let session: TokenUsage | null = null;
-    if (record.status !== 'closed') {
-      if (!await this.approveBoundDirectory(record.workingDir, approve)) return denied();
-      const backend = await this.backend(record);
-      if (backend) session = await backend.sessionUsage(record.sessionId);
-    }
+    const session = await this.sessionUsage(record, approve);
+    if (session === false) return denied();
     return openCodeJson({ ...(task ? { task: task.usage } : {}), session, notes: ['context usage unsupported'] });
   }
 
@@ -256,6 +258,7 @@ export class OpenCodeSessionTools {
       return openCodeError('INVALID_STATE', 'Staged changes are present. Review them before allowing a retry.');
     }
     const prompt = extra ? `${previous.prompt}\n\n## Retry instructions\n${redactOpenCode(extra)}` : previous.prompt;
+    await this.tasks.checkSubmission(record);
     if (!await approve(record.workingDir)) return denied();
     const task = await this.tasks.submit(record, prompt, previous.agent, previous.model, undefined, previous.budget,
       previous.taskId, previous.criteria);
@@ -292,6 +295,7 @@ export class OpenCodeSessionTools {
       '## Final response\nEnd with a single <final_report> block containing JSON with summary, acceptance_criteria (criterion, status, evidence), warnings, blockers, and next_actions. Status is met, not_met, or unknown. Report only what you actually verified.',
     ];
     const budget = this.budget(args.budget);
+    await this.tasks.checkSubmission(record, key);
     const model = typeof provider === 'string' && typeof modelId === 'string' ? { provider, model: modelId } : null;
     if (!await approve(record.workingDir)) return denied();
     return openCodeJson(await this.tasks.submit(record, redactOpenCode(sections.join('\n\n')), agent, model, key,
