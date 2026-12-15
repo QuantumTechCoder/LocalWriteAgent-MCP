@@ -61,8 +61,8 @@ test('health reuses an explicitly configured local server and never stops it', a
 
 test('owned startup is single-flight, writes a record, and strips inherited credentials', async (t) => {
   const dir = await workspace(t);
-  const binaryPath = path.join(dir, 'fake-opencode');
-  await writeFile(binaryPath, `#!${process.execPath}
+  const fixture = path.join(dir, 'fake opencode.cjs');
+  await writeFile(fixture, `
 const http = require('node:http');
 if (process.argv.includes('--version')) {
   console.log('opencode v2.4.5');
@@ -78,15 +78,16 @@ const server = http.createServer((req, res) => {
   res.end(JSON.stringify({version: '2.4.5', pid: process.pid, hostname: '127.0.0.1', urls: []}));
 });
 server.listen(0, '127.0.0.1', () => console.log('server listening on http://127.0.0.1:' + server.address().port));
-`, { mode: 0o700 });
+`);
   const dataDir = path.join(dir, 'state');
   await mkdir(dataDir);
   process.env.LWA_TEST_CREDENTIAL = 'fixture secret';
   t.after(() => { delete process.env.LWA_TEST_CREDENTIAL; });
-  const config = validateOpenCodeConfig({ enabled: true, allowedDirectories: [dir], binaryPath, dataDir });
-  const manager = new OpenCodeServerManager(config);
+  const config = validateOpenCodeConfig({ enabled: true, allowedDirectories: [dir], binaryPath: process.execPath, dataDir });
+  const manager = new OpenCodeServerManager(config, undefined, [fixture]);
   try {
     const [first, second] = await Promise.all([manager.health(), manager.health()]);
+    assert.equal(first.installed, true);
     assert.equal(first.server.reachable, true);
     assert.equal(first.server.owned, true);
     assert.deepEqual(second.server, first.server);
@@ -94,13 +95,13 @@ server.listen(0, '127.0.0.1', () => console.log('server listening on http://127.
     assert.equal(owned.url, first.server.url);
     assert.equal(owned.version, '2.4.5');
     assert.equal(owned.password, undefined);
-    const next = new OpenCodeServerManager(config);
+    const next = new OpenCodeServerManager(config, undefined, [fixture]);
     assert.deepEqual((await next.health()).server, first.server);
     await next.stop();
     assert.deepEqual((await manager.health()).server, first.server);
   } finally {
     await manager.stop();
   }
-  const stopped = new OpenCodeServerManager({ ...config, autoStart: false });
+  const stopped = new OpenCodeServerManager({ ...config, autoStart: false }, undefined, [fixture]);
   assert.equal((await stopped.health()).server.reachable, false);
 });

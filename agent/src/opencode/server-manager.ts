@@ -41,7 +41,8 @@ export class OpenCodeServerManager {
   private stopping = false;
 
   constructor(private readonly config: OpenCodeConfig,
-    private readonly externalPassword = process.env.LOCALWRITEAGENT_OPENCODE_PASSWORD) {
+    private readonly externalPassword = process.env.LOCALWRITEAGENT_OPENCODE_PASSWORD,
+    private readonly binaryArgs: readonly string[] = []) {
     this.binary = config.binaryPath === null ? 'opencode' : path.resolve(config.binaryPath);
     this.recordPath = path.join(config.dataDir, 'owned-server.json');
     this.passwordPath = path.join(config.dataDir, 'owned-server.key');
@@ -66,7 +67,9 @@ export class OpenCodeServerManager {
 
   async detectInstall(): Promise<string | null> {
     try {
-      const { stdout } = await exec(this.binary, ['--version'], { timeout: 3_000 });
+      const { stdout } = await exec(this.binary, [...this.binaryArgs, '--version'], {
+        timeout: 3_000, windowsHide: true, env: this.processEnv(),
+      });
       return stdout.trim().match(/^(?:opencode\s+)?v?(\d+\.\d+\.\d+(?:[-+][\w.+-]+)?)$/)?.[1] ?? null;
     } catch {
       return null;
@@ -173,21 +176,26 @@ export class OpenCodeServerManager {
     }
   }
 
+  private processEnv(): NodeJS.ProcessEnv {
+    const env: NodeJS.ProcessEnv = {};
+    // No provider credentials are needed for health. Passing them requires subprocess isolation.
+    for (const key of ['PATH', 'USER', 'SHELL', 'LANG', 'TERM', 'TMPDIR', 'TEMP', 'TMP', 'SystemRoot']) {
+      if (process.env[key] !== undefined) env[key] = process.env[key];
+    }
+    return env;
+  }
+
   private async start(): Promise<OwnedServer | null> {
     const home = path.join(this.config.dataDir, 'server-home');
     await mkdir(home, { recursive: true, mode: 0o700 });
-    const env: NodeJS.ProcessEnv = {};
-    // No provider credentials are needed for health. Passing them requires subprocess isolation.
-    for (const key of ['PATH', 'USER', 'SHELL', 'LANG', 'TERM', 'TMPDIR']) {
-      if (process.env[key] !== undefined) env[key] = process.env[key];
-    }
+    const env = this.processEnv();
     const password = randomBytes(32).toString('base64url');
     Object.assign(env, {
       OPENCODE_PASSWORD: password, OPENCODE_DISABLE_PROJECT_CONFIG: 'true', HOME: home, USERPROFILE: home,
       XDG_CONFIG_HOME: path.join(home, 'config'), XDG_DATA_HOME: path.join(home, 'data'),
       XDG_STATE_HOME: path.join(home, 'state'), XDG_CACHE_HOME: path.join(home, 'cache'),
     });
-    const child = spawn(this.binary, ['serve', '--hostname', '127.0.0.1', '--port', String(this.config.port ?? 0)], {
+    const child = spawn(this.binary, [...this.binaryArgs, 'serve', '--hostname', '127.0.0.1', '--port', String(this.config.port ?? 0)], {
       cwd: home, env, stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true,
     });
     this.child = child;
