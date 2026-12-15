@@ -1,8 +1,9 @@
 // Run against a disposable local relay. No model credentials or user repositories are needed.
 import assert from 'node:assert/strict';
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawn } from 'node:child_process';
 import { mkdtemp, mkdir, readFile, realpath, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
+import { fileURLToPath } from 'node:url';
 import path from 'node:path';
 import test from 'node:test';
 import { setTimeout as delay } from 'node:timers/promises';
@@ -88,7 +89,11 @@ test('MCP approvals, isolation, redaction and review', { timeout: 90000 }, async
     t.mock.method(DockerWorker.prototype, 'test', async () =>
       ({ status: 'completed', exitCode: 0, output: 'passed ' + marker }));
   }
-  t.mock.method(DockerWorker.prototype, 'start', async () => ({ url: 'http://127.0.0.1:4096', password: 'fixture' }));
+  if (process.env.LWA_LIVE_WORKER === '1') {
+    t.after(async () => worker.stop());
+  } else {
+    t.mock.method(DockerWorker.prototype, 'start', async () => ({ url: 'http://127.0.0.1:4096', password: 'fixture' }));
+  }
   t.mock.method(OpenCodeV2Backend.prototype, 'prepareTask', async () => {});
   t.mock.method(OpenCodeV2Backend.prototype, 'sessionUsage', async () => null);
   const turn = t.mock.method(OpenCodeV2Backend.prototype, 'runTurn', async () => {
@@ -99,20 +104,29 @@ test('MCP approvals, isolation, redaction and review', { timeout: 90000 }, async
   const output = t.mock.method(console, 'log', () => {});
   const sandbox = new SandboxManager(repo);
   const permissions = new PermissionEngine(sandbox, false);
-  const connect = (sessionKey, enabled) => {
-    const sessions = enabled ? new OpenCodeSessionTools(config, {}, sessionKey, token) : undefined;
-    const rpcHandler = new RpcHandler(sandbox, permissions, enabled ? {} : undefined, sessions);
+  const connect = (sessionKey) => {
+    const sessions = new OpenCodeSessionTools(config, {}, sessionKey, token);
+    const rpcHandler = new RpcHandler(sandbox, permissions, {}, sessions);
     const client = new TunnelClient({ relayUrl, sessionKey, rpcHandler });
     client.connect();
     t.after(() => client.close());
   };
   const tunnels = async () => (await (await fetch(relayUrl + '/health')).json()).active_tunnels;
   await waitFor(async () => (await tunnels().catch(() => -1)) === 0);
-  connect('FILESLWA12', false);
-  connect(key, true);
-  connect('OTHERLWA12', true);
+  const listener = spawn(process.execPath, [
+    fileURLToPath(new URL('../agent/dist/index.js', import.meta.url)),
+    '--relay', relayUrl, '--dir', repo, '--key', 'FILESLWA12',
+  ], { env: { ...process.env, HOME: dataDir, USERPROFILE: dataDir } });
+  t.after(() => listener.kill());
+  let banner = '';
+  listener.stdout.on('data', chunk => { banner += chunk; });
+  listener.stderr.on('data', chunk => { banner += chunk; });
+  connect(key);
+  connect('OTHERLWA12');
   await waitFor(async () => await tunnels() === 3);
   assert.match((await call('list_tree', {}, 'FILESLWA12')).content[0].text, /demo.txt/);
+  assert.match(banner, /Session Key/);
+  assert.ok(!banner.includes('FILESLWA12'));
   assert.equal((await tool('health', {}, 'FILESLWA12')).code, 'OPENCODE_DISABLED');
   assert.equal((await call('opencode_health', {}, 'WRONGKEY12')).isError, true);
 
@@ -125,6 +139,10 @@ test('MCP approvals, isolation, redaction and review', { timeout: 90000 }, async
   assert.equal(ask.mock.callCount(), 0);
   assert.equal((await tool('run_task', args)).code, 'OPENCODE_PERMISSION_DENIED');
   assert.equal(turn.mock.callCount(), 0);
+  for (const mode of ['archive', 'delete']) {
+    assert.equal((await tool('close_session', { session_id, mode })).code, 'OPENCODE_PERMISSION_DENIED');
+    assert.match(ask.mock.calls.at(-1).arguments[0], new RegExp(mode, 'i'));
+  }
   answer = 'y';
   const task = await tool('run_task', args);
   assert.equal((await complete(task)).changed_files[0].path, 'demo.txt');
@@ -134,7 +152,7 @@ test('MCP approvals, isolation, redaction and review', { timeout: 90000 }, async
   const checks = await tool('run_tests', { session_id });
   assert.equal((await complete(checks)).tests.commands[0].exit_code, 0);
   assert.equal((await tool('get_logs', { task_id: checks.task_id })).text.trim(), 'passed [REDACTED]');
-  assert.equal(ask.mock.callCount(), 3);
+  assert.equal(ask.mock.callCount(), 5);
   const logs = await (await fetch(relayUrl + '/logs')).text() + JSON.stringify(output.mock.calls.map(c => c.arguments));
   for (const secret of [marker, key, token, 'Edit demo.txt']) assert.ok(!logs.includes(secret));
   answer = 'n';

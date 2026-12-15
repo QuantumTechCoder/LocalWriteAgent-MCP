@@ -105,3 +105,22 @@ server.listen(0, '127.0.0.1', () => console.log('server listening on http://127.
   const stopped = new OpenCodeServerManager({ ...config, autoStart: false }, undefined, [fixture]);
   assert.equal((await stopped.health()).server.reachable, false);
 });
+
+test('Docker Desktop accepts only local engine pipes and exact workspace mounts', async () => {
+  const { isLocalDockerHost, matchesSource } = await import('../agent/dist/opencode/docker-worker.js');
+  for (const pipe of ['docker_engine', 'dockerDesktopLinuxEngine']) {
+    assert.equal(isLocalDockerHost('npipe:////./pipe/' + pipe, 'win32'), true);
+  }
+  for (const host of ['npipe:////remote/pipe/docker_engine', 'npipe:////./pipe/other', 'tcp://localhost:2375']) {
+    assert.equal(isLocalDockerHost(host, 'win32'), false);
+    assert.equal(isLocalDockerHost(host, 'linux'), false);
+  }
+  assert.equal(isLocalDockerHost('unix:///var/run/docker.sock', 'linux'), true);
+  const workspace = 'C:\\Users\\Test User\\project';
+  for (const prefix of ['/host_mnt/', '/run/desktop/mnt/host/']) {
+    const source = prefix + 'c/Users/Test User/project';
+    assert.equal(matchesSource(source, workspace, 'win32'), true);
+    assert.equal(matchesSource(source + '-other', workspace, 'win32'), false);
+    assert.equal(matchesSource(source, workspace, 'linux'), false);
+  }
+});

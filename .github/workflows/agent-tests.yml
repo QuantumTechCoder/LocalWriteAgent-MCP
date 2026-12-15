@@ -50,6 +50,8 @@ jobs:
           docker --version || true
           python -m unittest relay.test_opencode
           if [[ "$RUNNER_OS" == "Linux" ]]; then
+            docker pull ghcr.io/anomalyco/opencode@sha256:43f16071bfdb76c734c30d9b93d56cbfd6702846f821ac28ada5d2dc386ba15a
+            export LWA_LIVE_WORKER=1
             docker pull node:22-bookworm-slim
             LWA_TEST_IMAGE=$(docker image inspect node:22-bookworm-slim --format '{{.Id}}')
             export LWA_TEST_IMAGE

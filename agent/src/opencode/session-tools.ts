@@ -16,7 +16,7 @@ type SessionTool = 'opencode_create_session' | 'opencode_list_sessions' | 'openc
   'opencode_get_diff' | 'opencode_compact_context' | 'opencode_get_usage' | 'opencode_run_tests';
 type TaskTool = 'opencode_run_task' | 'opencode_get_status' | 'opencode_get_progress' | 'opencode_abort_task' |
   'opencode_get_result' | 'opencode_get_logs' | 'opencode_retry_task';
-type Approve = (directory: string) => Promise<boolean>;
+type Approve = (directory: string, effect?: string) => Promise<boolean>;
 const denied = () => openCodeError('OPENCODE_PERMISSION_DENIED', 'Local approval was not granted.');
 type Input = Record<string, unknown>;
 
@@ -146,7 +146,9 @@ export class OpenCodeSessionTools {
         const mode = args.mode ?? 'archive';
         if (mode !== 'archive' && mode !== 'delete') return openCodeError('INVALID_STATE', 'Invalid close mode.');
         if (record.status === 'closed') return openCodeJson({ closed: true });
-        if (!await approve(record.workingDir)) return denied();
+        await this.checkBoundDirectory(record.workingDir);
+        const effect = mode === 'delete' ? 'Delete this OpenCode session.' : 'Archive this OpenCode session.';
+        if (!await approve(record.workingDir, effect)) return denied();
         return await this.close(record.sessionId, record.workingDir, mode);
       }
 

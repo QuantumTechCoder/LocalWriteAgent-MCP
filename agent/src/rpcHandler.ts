@@ -12,11 +12,11 @@ import type { OpenCodeServerManager } from './opencode/server-manager.js';
 import { openCodeDiscovery, openCodeError, openCodeHealth } from './opencode/tools.js';
 import type { OpenCodeSessionTools } from './opencode/session-tools.js';
 
-async function approveOpenCode(name: string, scope: string, id: string | number): Promise<boolean> {
+async function approveOpenCode(name: string, scope: string, id: string | number, effect = 'This may start OpenCode or run work.'): Promise<boolean> {
   if (!process.stdin.isTTY || !process.stdout.isTTY) return false;
   const timeout = setTimeout(() => promptQueue.cancel(id), 40_000);
   try {
-    const question = `Allow ${name} in ${JSON.stringify(scope)}? This may start OpenCode or run work. [y/N] `;
+    const question = `Allow ${name} in ${JSON.stringify(scope)}? ${effect} [y/N] `;
     return /^(y|yes)$/i.test(await promptQueue.ask(question, id));
   } catch {
     return false;
@@ -44,23 +44,23 @@ export class RpcHandler {
   }
 
   public async handleRequest(request: JsonRpcRequest): Promise<ToolResult> {
-    const toolName = request.params?.name;
+    const toolName = request.params?.name ?? '';
     const args = (request.params?.arguments || {}) as Record<string, unknown>;
     const reqId = request.id;
 
-    const approve = (directory: string) => approveOpenCode(toolName!, directory, reqId);
+    const approve = (directory: string, effect?: string) => approveOpenCode(toolName, directory, reqId, effect);
 
     try {
-      if (this.openCode && (toolName === 'opencode_health' || toolName === 'opencode_list_agents' ||
-          toolName === 'opencode_list_models') && !await approve('local server')) {
-        return openCodeError('OPENCODE_PERMISSION_DENIED', 'Local approval was not granted.');
-      }
       switch (toolName) {
         case 'opencode_health':
-          return await openCodeHealth(this.openCode, () => this.openCodeSessions?.activeTasks() ?? Promise.resolve(0));
-
         case 'opencode_list_agents':
         case 'opencode_list_models':
+          if (this.openCode && !await approve('local server')) {
+            return openCodeError('OPENCODE_PERMISSION_DENIED', 'Local approval was not granted.');
+          }
+          if (toolName === 'opencode_health') {
+            return await openCodeHealth(this.openCode, () => this.openCodeSessions?.activeTasks() ?? Promise.resolve(0));
+          }
           return await openCodeDiscovery(toolName, args, this.openCode);
 
         case 'opencode_create_session':

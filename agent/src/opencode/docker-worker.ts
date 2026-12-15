@@ -32,9 +32,16 @@ function dockerEnv() {
   return { PATH, HOME, USERPROFILE, SystemRoot };
 }
 
-function matchesSource(source: string, expected: string): boolean {
+export function isLocalDockerHost(host: string, platform = process.platform): boolean {
+  if (platform === 'win32') {
+    return host === 'npipe:////./pipe/docker_engine' || host === 'npipe:////./pipe/dockerDesktopLinuxEngine';
+  }
+  return /^unix:\/\/\/[^\r\n]+$/.test(host);
+}
+
+export function matchesSource(source: string, expected: string, platform = process.platform): boolean {
   if (source === expected) return true;
-  if (process.platform !== 'win32' || !/^[A-Za-z]:\\/.test(expected)) return false;
+  if (platform !== 'win32' || !/^[A-Za-z]:\\/.test(expected)) return false;
   const drivePath = expected.charAt(0).toLowerCase() + expected.slice(2).replaceAll('\\', '/');
   return source === '/run/desktop/mnt/host/' + drivePath || source === '/host_mnt/' + drivePath;
 }
@@ -207,9 +214,7 @@ export class DockerWorker {
 
   private async localContext(): Promise<string> {
     const host = (await this.docker(['context', 'inspect', '--format', '{{.Endpoints.docker.Host}}'])).trim();
-    if (process.platform === 'win32' && ['npipe:////./pipe/docker_engine',
-      'npipe:////./pipe/dockerDesktopLinuxEngine'].includes(host)) return host;
-    if (!/^unix:\/\/\/[^\r\n]+$/.test(host)) throw new Error('Docker execution requires a local Docker socket or Docker Desktop pipe.');
+    if (!isLocalDockerHost(host)) throw new Error('Docker execution requires a local Docker socket or Docker Desktop pipe.');
     return host;
   }
 
