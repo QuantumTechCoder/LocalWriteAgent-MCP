@@ -59,7 +59,7 @@ export class TunnelClient {
 
     this.ws.on('open', () => {
       this.reconnectAttempt = 0;
-      console.log(chalk.bold.green(`✔ Connected to relay! Tunnel is active with session key: ${chalk.cyan(this.sessionKey)}`));
+      console.log(chalk.bold.green(`✔ Connected to relay! Tunnel is active.`));
       console.log(chalk.dim(`Waiting for tool invocations from Claude...\n`));
     });
 
@@ -153,7 +153,7 @@ export class TunnelClient {
       }
 
       if (code === 4009) {
-        console.error(chalk.bold.red(`❌ Session key '${this.sessionKey}' is already active on the relay. Choose another key or terminate the existing session.`));
+        console.error(chalk.bold.red(`❌ Session key is already active on the relay. Choose another key or terminate the existing session.`));
         process.exit(1);
       }
 
