@@ -94,6 +94,11 @@ export class OpenCodeV2Backend implements OpenCodeBackend, TaskBackend {
     return session.id;
   }
 
+  async hasSession(sessionID: string, directory: string): Promise<boolean> {
+    const session = await this.client.session.get({ sessionID }, { signal: AbortSignal.timeout(8_000) });
+    return session.id === sessionID && session.location.directory === directory;
+  }
+
   async sessionUsage(sessionID: string): Promise<TokenUsage> {
     const { tokens, cost, model } = await this.client.session.get({ sessionID }, { signal: AbortSignal.timeout(8_000) });
     const input = tokens?.input ?? null;

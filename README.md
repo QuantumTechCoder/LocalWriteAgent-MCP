@@ -181,32 +181,29 @@ Generate a separate token with `node -p "require('node:crypto').randomBytes(32).
 
 1. Ask Claude to call `opencode_create_session` with `session_key`, `opencode_token` and the approved absolute `working_dir`. Save the returned `session_id`. Use these credentials for subsequent session and task calls.
 2. Review each execution prompt in the local terminal. Only an explicit yes permits execution. A denial, missing terminal or timeout leaves the request unapproved.
-3. Configure a provider in the isolated worker. From this checkout, use a second Bash terminal (Git Bash on Windows) with the same home and configuration as the listener.
+3. Open a second interactive terminal at the root of this built checkout. Use the same account, home, Docker context and configuration as the listener. Replace the example path with the approved absolute `working_dir`, `YOUR_SESSION_ID` with the returned `session_id`, and `YOUR_EXISTING_SESSION_KEY` with the listener key. Keep the key private. Command history may retain it.
 
-```sh
-PROJECT_DIR="/absolute/path/to/project"
-SESSION_ID='<SESSION_ID_RETURNED_BY_CLAUDE>'
+Linux Bash
 
-node --input-type=module - "$PROJECT_DIR" "$SESSION_ID" <<'JS'
-import { spawnSync } from 'node:child_process';
-import { loadOpenCodeConfig } from './agent/dist/opencode/config.js';
-import { DockerWorker } from './agent/dist/opencode/docker-worker.js';
-
-const [directory, sessionId] = process.argv.slice(2);
-const config = loadOpenCodeConfig();
-const worker = new DockerWorker(config.dataDir, sessionId);
-const { url, password } = await worker.start(directory);
-const result = spawnSync(config.binaryPath ?? 'opencode', ['--server', url, '--session', sessionId], {
-  cwd: directory,
-  env: { ...process.env, OPENCODE_PASSWORD: password },
-  stdio: 'inherit',
-});
-if (result.error) throw result.error;
-process.exitCode = result.status ?? 1;
-JS
+```bash
+node agent/dist/opencode/setup.js '/absolute/path/My Project' 'YOUR_SESSION_ID' 'YOUR_EXISTING_SESSION_KEY'
 ```
 
-In the OpenCode UI, run `/connect` to connect your provider and `/models` to find an enabled model. Enter the provider key in OpenCode; use only the provider ID and model ID in the task prompt.
+Windows PowerShell
+
+```powershell
+node .\agent\dist\opencode\setup.js 'C:\projects\My Project' 'YOUR_SESSION_ID' 'YOUR_EXISTING_SESSION_KEY'
+```
+
+Windows Git Bash
+
+```bash
+node agent/dist/opencode/setup.js 'C:/projects/My Project' 'YOUR_SESSION_ID' 'YOUR_EXISTING_SESSION_KEY'
+```
+
+In OpenCode, type `/connect`, press Enter and choose the provider. Enter credentials only in OpenCode. Use `/models` to select an enabled model. Note its provider and model IDs for the task. Use `/exit` to leave. Rerun the same command to resume the active session.
+
+If setup fails, check `opencode --version` for 2.4.5 or set `opencode.binaryPath` to the absolute executable path. Check Docker, the active session and the project path against `allowedDirectories`. Use a terminal without pipes or redirection. If Git Bash lacks a TTY, prefix the command with `winpty` or use PowerShell.
 
 4. Ask Claude to call `opencode_run_task` with the session ID, provider, model and description. Poll `opencode_get_status` using the returned `task_id`, then request `opencode_get_result` and `opencode_get_diff`.
 5. To check the staged changes, call `opencode_run_tests` with the session ID. Read the exit code and `opencode_get_logs` using the **new test task ID**. The configured command runs in a disposable offline copy without a model turn.

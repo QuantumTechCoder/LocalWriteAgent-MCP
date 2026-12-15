@@ -31,6 +31,11 @@ jobs:
       - run: npm ci
       - run: npm run build:agent
       - run: npm test
+      - name: Check interactive OpenCode setup in native shells
+        shell: bash
+        run: |
+          npm install --prefix "$RUNNER_TEMP/terminal" --no-save node-pty@1.1.0
+          NODE_PATH="$RUNNER_TEMP/terminal/node_modules" node --test test/opencode-terminal-pty.cjs
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
