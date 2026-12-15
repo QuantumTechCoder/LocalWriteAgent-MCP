@@ -92,10 +92,15 @@ async function checkRecovery(t, scenario) {
   const { DockerWorker } = await import('../agent/dist/opencode/docker-worker.js');
   const { OpenCodeV2Backend } = await import('../agent/dist/opencode/backend/v2.js');
   const { promptQueue } = await import('../agent/dist/prompt/interactive.js');
-  const root = await realpath(await mkdtemp(path.join(os.tmpdir(), 'lwa-restore-')));
+  const token = 'a'.repeat(43);
+  const root = await realpath(await mkdtemp(path.join(os.tmpdir(), `lwa-restore-${token}-`)));
+  for (const [name, value] of Object.entries({ LOCALWRITEAGENT_OPENCODE_TOKEN: token, PWD: root })) {
+    const previous = process.env[name];
+    process.env[name] = value;
+    t.after(() => previous === undefined ? delete process.env[name] : process.env[name] = previous);
+  }
   t.after(() => rm(root, { recursive: true, force: true }));
   const key = 'KEYFIRST12';
-  const token = 'a'.repeat(43);
   const config = validateOpenCodeConfig({ enabled: true, dockerTasks: true, allowedDirectories: [root], dataDir: root,
     dockerTest: { image: 'local@sha256:' + '1'.repeat(64), command: ['test'] } });
   const store = new SessionStore(root, key, true);
@@ -163,7 +168,7 @@ async function checkRecovery(t, scenario) {
   for (let i = 0; i < 100 && !answer && !counts.starts; i++) await delay(10);
   assert.deepEqual(counts, { prompts: 1, starts: 0, turns: 0, checks: 0 });
   assert.deepEqual([first, second, active], ['WAITING_FOR_APPROVAL', 'WAITING_FOR_APPROVAL', 1]);
-  assert.ok(question.includes(JSON.stringify(root)));
+  assert.ok(question.includes(path.basename(root).replace(token, '[REDACTED]')));
   assert.ok(!question.includes(token) && !question.includes('private request'));
   if (scenario === 'timeout') {
     for (let i = 0; i < 100 && !cancelled; i++) await delay(10);

@@ -7,7 +7,7 @@ import type { OpenCodeServerManager } from './server-manager.js';
 import { SessionStore, type OwnedSession } from './session-store.js';
 import { DockerWorker } from './docker-worker.js';
 import { promptQueue } from '../prompt/interactive.js';
-import { TaskProblem, TaskRunner, type RecoveryRequest } from './task-runner.js';
+import { TaskProblem, TaskRunner, type RecoveryDecision, type RecoveryRequest } from './task-runner.js';
 import { redactOpenCode } from './redact.js';
 import { checkoutPatch, checkpointCheckout } from './review.js';
 import { openCodeError, openCodeJson } from './tools.js';
@@ -69,15 +69,17 @@ export class OpenCodeSessionTools {
     return record;
   }
 
-  private async approveRecovery(task: RecoveryRequest, signal: AbortSignal): Promise<boolean | undefined> {
+  private async approveRecovery(task: RecoveryRequest, signal: AbortSignal): Promise<RecoveryDecision> {
     if (!this.expectedToken || !this.config.enabled || this.config.approvalPolicy !== 'interactive' ||
         (task.kind !== undefined && (task.kind !== 'verification' || !this.config.dockerTest)) ||
-        !process.stdin.isTTY || !process.stdout.isTTY) return;
+        !process.stdin.isTTY || !process.stdout.isTTY) return 'defer';
     await this.workerSession(task.session_id, task.directory);
-    if (signal.aborted) return;
+    if (signal.aborted) return 'defer';
     const operation = task.kind === 'verification' ? 'resume verification' :
       task.recoveryPhase === 'RUNNING' ? 'reconcile the existing turn' : 'submit the pending turn';
-    const scope = JSON.stringify(redactOpenCode(task.directory, {}));
+    // Keep the workspace identifiable even when the listener starts inside it.
+    const { HOME, PWD, OLDPWD, INIT_CWD, ...env } = process.env;
+    const scope = JSON.stringify(redactOpenCode(task.directory, env));
     const question = `Allow OpenCode to ${operation} for ${task.task_id} in ${scope}? This may start Docker and run checks. [y/N] `;
     const id = randomUUID();
     const cancel = () => promptQueue.cancel(id);
@@ -85,12 +87,12 @@ export class OpenCodeSessionTools {
     const timeout = setTimeout(cancel, this.config.approvalTimeoutSec * 1000);
     try {
       const answer = await promptQueue.ask(question, id);
-      if (/^(n|no)$/i.test(answer)) return false;
-      if (!/^(y|yes)$/i.test(answer) || signal.aborted) return;
+      if (/^(n|no)$/i.test(answer)) return 'deny';
+      if (!/^(y|yes)$/i.test(answer) || signal.aborted) return 'defer';
       await this.workerSession(task.session_id, task.directory);
-      return true;
+      return 'approve';
     } catch {
-      return;
+      return 'defer';
     } finally {
       clearTimeout(timeout);
       signal.removeEventListener('abort', cancel);

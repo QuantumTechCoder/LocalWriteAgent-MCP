@@ -119,7 +119,7 @@ test('a restarted runner attaches to the recorded prompt without submitting it a
     checkpoint: (id, recovering) => checkpointCheckout(checkout, id, recovering),
     test: async () => ({ status: 'completed', exitCode: 0, output: 'verified after restart' }),
     stop: async () => {},
-  }), async () => true);
+  }), async () => 'approve');
   await runner.resume();
   await state(runner, taskId, 'COMPLETED');
   assert.equal(reattached, true);
@@ -170,6 +170,7 @@ test('restored tasks require separate decisions across reads, cancellation, queu
     { status: 'CANCELLED' },
     { status: 'COMPLETED' },
     { status: 'WAITING_FOR_APPROVAL', recoveryPhase: 'unknown' },
+    { status: 'WAITING_FOR_APPROVAL' },
   ].entries()) {
     const task_id = 't_' + String(index).repeat(32);
     ids.push(task_id);
@@ -193,6 +194,11 @@ test('restored tasks require separate decisions across reads, cancellation, queu
   assert.equal(waiting.status, 'WAITING_FOR_APPROVAL');
   assert.match(waiting.pending_approvals[0], /interactive terminal/);
   assert.deepEqual(starts, []);
+  for (const id of ids.slice(7)) {
+    const [guidance] = (await blocked.status(id)).pending_approvals;
+    assert.match(guidance, /cancel.*inspect.*new request/i);
+    assert.doesNotMatch(guidance, /restart/i);
+  }
   const decisions = new Map();
   const runner = new TaskRunner(config, key, connect, ({ task_id }, signal) => new Promise((resolve) => {
     assert.ok(!decisions.has(task_id));
@@ -200,12 +206,12 @@ test('restored tasks require separate decisions across reads, cancellation, queu
   }));
   await Promise.all([runner.resume(), runner.status(ids[1]), runner.activeCount()]);
   assert.deepEqual([...decisions.keys()], ids.slice(0, 5));
-  decisions.get(ids[0]).resolve(true);
-  decisions.get(ids[1]).resolve(false);
+  decisions.get(ids[0]).resolve('approve');
+  decisions.get(ids[1]).resolve('deny');
   await runner.abort(ids[2]);
   assert.equal(decisions.get(ids[2]).signal.aborted, true);
-  decisions.get(ids[2]).resolve(true);
-  decisions.get(ids[3]).resolve(undefined);
+  decisions.get(ids[2]).resolve('approve');
+  decisions.get(ids[3]).resolve('defer');
   await state(runner, ids[0], 'COMPLETED');
   await state(runner, ids[1], 'CANCELLED');
   await state(runner, ids[2], 'CANCELLED');
@@ -213,13 +219,13 @@ test('restored tasks require separate decisions across reads, cancellation, queu
   await state(runner, ids[4], 'WAITING_FOR_APPROVAL');
   assert.deepEqual(starts, ['ses_0']);
   assert.equal(checks, 1);
-  decisions.get(ids[4]).resolve(true);
+  decisions.get(ids[4]).resolve('approve');
   await state(runner, ids[4], 'COMPLETED');
   assert.equal((await runner.logs(ids[4], 0)).text, 'saved');
   const prompts = [];
   const restarted = new TaskRunner(config, key, connect, async (task) => {
     prompts.push(task.task_id);
-    return true;
+    return 'approve';
   });
   await restarted.resume();
   assert.equal((await state(restarted, ids[3], 'FAILED')).error.code, 'TEST_OUTCOME_UNKNOWN');

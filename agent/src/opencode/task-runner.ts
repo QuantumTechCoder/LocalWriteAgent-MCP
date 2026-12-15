@@ -49,6 +49,9 @@ export class TaskProblem extends Error {
   constructor(readonly code: string) { super(code); }
 }
 
+export type RecoveryDecision = 'approve' | 'deny' | 'defer';
+const canRecover = (task: TaskRecord) => task.recoveryPhase === 'PENDING' || task.recoveryPhase === 'RUNNING';
+
 export type RecoveryRequest = Pick<TaskRecord, 'session_id' | 'directory' | 'task_id' | 'kind' | 'recoveryPhase'>;
 
 export class TaskRunner {
@@ -67,7 +70,7 @@ export class TaskRunner {
       test?: (signal: AbortSignal) => Promise<DockerTestResult>;
       checkpoint?: (taskId: string, recover: boolean) => ReturnType<typeof checkpointCheckout>;
     }>,
-    private readonly approveRecovery?: (request: RecoveryRequest, signal: AbortSignal) => Promise<boolean | undefined>) {
+    private readonly approveRecovery?: (request: RecoveryRequest, signal: AbortSignal) => Promise<RecoveryDecision>) {
     const owner = createHash('sha256').update(ownerKey.toUpperCase()).digest('hex');
     this.directory = path.join(config.dataDir, 'tasks', owner);
   }
@@ -132,9 +135,14 @@ export class TaskRunner {
   async status(id: unknown) {
     return await this.exclusive(async () => {
       const task = await this.get(id);
+      const pending_approvals = [];
+      if (task.status === 'WAITING_FOR_APPROVAL' && !this.approved.has(task.task_id)) {
+        pending_approvals.push(canRecover(task)
+          ? 'Approve locally or restart the listener in an interactive terminal to retry approval.'
+          : 'Recovery phase unknown. Cancel this task and manually inspect the workspace before submitting a new request.');
+      }
       return {
-        task_id: task.task_id, status: task.status, pending_approvals: task.status === 'WAITING_FOR_APPROVAL' && !this.approved.has(task.task_id)
-          ? ['Approve locally or restart the listener in an interactive terminal to retry approval.'] : [],
+        task_id: task.task_id, status: task.status, pending_approvals,
         elapsed_sec: Math.floor(((task.finished ?? Date.now()) - task.created) / 1000),
         last_activity: new Date(task.updated).toISOString(),
         ...(task.error ? { error: { code: task.error, message: task.error, retryable: task.status === 'FAILED' } } : {}),
@@ -415,8 +423,7 @@ export class TaskRunner {
     for (const task of records) this.records.set(task.task_id, task);
     this.loaded = true;
     for (const task of records) {
-      if (task.status !== 'WAITING_FOR_APPROVAL' ||
-          (task.recoveryPhase !== 'PENDING' && task.recoveryPhase !== 'RUNNING')) continue;
+      if (task.status !== 'WAITING_FOR_APPROVAL' || !canRecover(task)) continue;
       void this.requestRecovery(task).catch(() => console.error('Unable to restore the OpenCode task.'));
     }
   }
@@ -430,8 +437,8 @@ export class TaskRunner {
       const decision = await this.approveRecovery({ task_id, session_id, directory, kind, recoveryPhase }, cancel.signal);
       await this.exclusive(async () => {
         if (task.status !== 'WAITING_FOR_APPROVAL' || cancel.signal.aborted) return;
-        if (decision === false) await this.transition(task, 'CANCELLED');
-        if (decision === true) {
+        if (decision === 'deny') await this.transition(task, 'CANCELLED');
+        if (decision === 'approve') {
           this.approved.add(task_id);
           this.kick();
         }
