@@ -27,13 +27,12 @@ Compose publishes `RELAY_BIND_ADDRESS:RELAY_PORT` on the host; the container lis
 
 Use `docker compose --env-file /path/to/relay.env up -d --build --wait` if your deployment keeps the environment file outside the checkout.
 
-The OpenCode connector is at `/mcp/opencode`, the file connector is at `/mcp`, and `/health` is the health check. OpenCode and its Docker task workers run on the LocalWriteAgent machine.
+File and OpenCode tools share one `/mcp` connector. Approve OpenCode execution in the listener terminal. Use `/health` for the health check. OpenCode and its Docker task workers run on the LocalWriteAgent machine.
 
 ### Endpoints
 
 Replace `mcp.example.com` with your public HTTPS hostname:
 
-- **Claude.ai file connector:** `https://mcp.example.com/mcp`
-- **Claude.ai OpenCode connector:** `https://mcp.example.com/mcp/opencode`
+- **Claude.ai connector:** `https://mcp.example.com/mcp`
 - **Listener:** `--relay wss://mcp.example.com`. The CLI appends `/connect` and sends the key in the WebSocket `Authorization` header.
 - **Health check:** `GET https://mcp.example.com/health`
