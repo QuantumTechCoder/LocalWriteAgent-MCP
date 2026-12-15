@@ -51,3 +51,30 @@ test('session tools require the separate token before accessing the backend or w
   assert.equal(code(await tools.handle('opencode_create_session', { opencode_token: 'wrong' })), 'OPENCODE_UNAUTHORIZED');
   assert.equal(code(await tools.handle('opencode_create_session', { opencode_token: token })), 'DIRECTORY_NOT_ALLOWED');
 });
+
+test('creating a session requires fresh approval after authentication and workspace validation', async (t) => {
+  const root = await mkdtemp(path.join(os.tmpdir(), 'lwa-permission-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const config = validateOpenCodeConfig({ enabled: true, allowedDirectories: [root], dataDir: root });
+  const token = 'a'.repeat(43);
+  let runs = 0;
+  const tools = new OpenCodeSessionTools(config, { ownedConnection: async () => { runs++; return null; } }, 'KEYFIRST12', token);
+  const args = { opencode_token: token, working_dir: root };
+  const code = (result) => JSON.parse(result.content[0].text).code;
+  let prompts = 0;
+  const deny = async () => { prompts++; return false; };
+  await tools.handle('opencode_create_session', { ...args, opencode_token: 'wrong' }, deny);
+  await tools.handle('opencode_run_task', { ...args, session_id: 'ses_other' }, deny);
+  assert.equal(prompts, 0);
+  assert.equal(code(await tools.handle('opencode_create_session', args, deny)), 'OPENCODE_PERMISSION_DENIED');
+  assert.equal(runs, 0);
+  await tools.handle('opencode_create_session', args, async () => {
+    prompts++;
+    assert.equal(runs, 0);
+    return true;
+  });
+  assert.equal(runs, 1);
+  await tools.handle('opencode_create_session', args, deny);
+  assert.equal(prompts, 3);
+  assert.equal(runs, 1);
+});
