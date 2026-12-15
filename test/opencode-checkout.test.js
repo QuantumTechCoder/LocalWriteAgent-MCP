@@ -7,20 +7,25 @@ import test from 'node:test';
 import { prepareCheckout } from '../agent/dist/opencode/checkout.js';
 import { checkoutPatch, checkpointCheckout } from '../agent/dist/opencode/review.js';
 
-test('a staged checkout uses committed content and excludes credential files, links, and project configuration', async (t) => {
+async function fixture(t) {
   const root = await mkdtemp(path.join(os.tmpdir(), 'lwa-checkout-'));
   t.after(() => rm(root, { recursive: true, force: true }));
   const repo = path.join(root, 'repo');
   await mkdir(repo);
   const git = (...args) => execFileSync('git', args, { cwd: repo, stdio: 'pipe' });
   git('init', '-q');
+  git('config', 'core.autocrlf', 'false');
+  return { root, repo, git };
+}
+
+test('a staged checkout uses committed content and excludes credentials and project configuration', async (t) => {
+  const { root, repo, git } = await fixture(t);
   await writeFile(path.join(repo, 'main.txt'), 'committed\n');
   await writeFile(path.join(repo, '.env'), 'FIXTURE_SECRET=synthetic');
   await writeFile(path.join(repo, '.env.example'), 'EXAMPLE=\n');
   await writeFile(path.join(repo, 'opencode.json'), '{}');
   await mkdir(path.join(repo, '.opencode', 'plugins'), { recursive: true });
   await writeFile(path.join(repo, '.opencode', 'plugins', 'fixture.js'), '// synthetic');
-  await symlink('/nonexistent-outside-stage', path.join(repo, 'linked'));
   git('add', '-f', '.');
   git('-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid', 'commit', '-qm', 'initial');
   await writeFile(path.join(repo, 'main.txt'), 'uncommitted\n');
@@ -53,6 +58,35 @@ test('a staged checkout uses committed content and excludes credential files, li
   } finally {
     await checkpoint.dispose();
   }
-  await symlink('/nonexistent-outside-stage', path.join(stage.workspace, 'new-link'));
-  await assert.rejects(checkoutPatch(stage), /link or special file/);
 });
+
+test('a committed symlink is excluded even when the host cannot create links', async (t) => {
+  const { root, repo, git } = await fixture(t);
+  // Git stores the target as a mode 120000 blob, independent of host link privileges.
+  const target = path.join(root, 'target');
+  await writeFile(target, path.join(root, 'outside'));
+  const blob = git('hash-object', '-w', target).toString().trim();
+  git('update-index', '--add', '--cacheinfo', '120000', blob, 'linked');
+  git('-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid', 'commit', '-qm', 'link');
+  const stage = await prepareCheckout(repo, path.join(root, 'staged'));
+  assert.deepEqual(await readdir(stage.workspace), []);
+  assert.deepEqual(await readdir(stage.baseline), []);
+});
+
+for (const kind of ['file', 'directory']) {
+  test(`a staged ${kind} link cannot enter the diff`, async (t) => {
+    const { root, repo, git } = await fixture(t);
+    git('-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid', 'commit', '--allow-empty', '-qm', 'empty');
+    const stage = await prepareCheckout(repo, path.join(root, 'staged'));
+    const outside = path.join(root, 'outside');
+    if (kind === 'file') await writeFile(outside, 'private');
+    else await mkdir(outside);
+    try {
+      await symlink(outside, path.join(stage.workspace, 'new-link'), kind === 'file' ? 'file' : 'junction');
+    } catch (error) {
+      if (process.platform !== 'win32' || kind !== 'file' || !['EPERM', 'EACCES'].includes(error.code)) throw error;
+      return t.skip('Windows account cannot create file symlinks');
+    }
+    await assert.rejects(checkoutPatch(stage), /link or special file/);
+  });
+}
