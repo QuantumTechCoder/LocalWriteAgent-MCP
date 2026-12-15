@@ -31,7 +31,7 @@ function runTest(shell) {
       opencode: { dataDir, enabled: true, dockerTasks: true, allowedDirectories: [project] },
     }));
     await new SessionStore(dataDir, 'ABCDEFGHIJ', true).save({
-      sessionId: 'ses_demo', workingDir: project, status: 'active', execution: 'docker', createdAt: Date.now(),
+      sessionId: 'ses_demo', workingDir: await fs.promises.realpath(project), status: 'active', execution: 'docker', createdAt: Date.now(),
     });
     // Bound native shutdown even if node-pty blocks the child event loop.
     const result = spawnSync(process.execPath, [__filename, '--shell', shell, home], {
@@ -52,7 +52,7 @@ async function checkShell(shell, home) {
   const args = powershell ? ['-NoProfile', '-Command', '$PSVersionTable.PSVersion.ToString(); ' + command] :
     ['-c', 'echo "$BASH_VERSION"; ' + command];
   const child = pty.spawn(shell, args, {
-    env: { ...process.env, HOME: home, USERPROFILE: home }, cols: 180, rows: 25,
+    env: { ...process.env, HOME: home, USERPROFILE: home, LWA_FIXTURE_HOME: home }, cols: 180, rows: 25,
   });
   let output = '';
   let sent = false;
