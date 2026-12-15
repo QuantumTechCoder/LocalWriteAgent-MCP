@@ -78,3 +78,103 @@ test('creating a session requires fresh approval after authentication and worksp
   assert.equal(prompts, 3);
   assert.equal(runs, 1);
 });
+
+for (const scenario of ['approve', 'non-interactive', 'timeout', 'closed', 'moved']) {
+  test(`listener gates legacy work on startup and concurrent reads (${scenario})`, async (t) => {
+    await checkRecovery(t, scenario);
+  });
+}
+
+async function checkRecovery(t, scenario) {
+  const { createHash } = await import('node:crypto');
+  const { realpath, writeFile } = await import('node:fs/promises');
+  const { setTimeout: delay } = await import('node:timers/promises');
+  const { DockerWorker } = await import('../agent/dist/opencode/docker-worker.js');
+  const { OpenCodeV2Backend } = await import('../agent/dist/opencode/backend/v2.js');
+  const { promptQueue } = await import('../agent/dist/prompt/interactive.js');
+  const root = await realpath(await mkdtemp(path.join(os.tmpdir(), 'lwa-restore-')));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const key = 'KEYFIRST12';
+  const token = 'a'.repeat(43);
+  const config = validateOpenCodeConfig({ enabled: true, dockerTasks: true, allowedDirectories: [root], dataDir: root,
+    dockerTest: { image: 'local@sha256:' + '1'.repeat(64), command: ['test'] } });
+  const store = new SessionStore(root, key, true);
+  const session = { sessionId: 'ses_fixture', workingDir: root, createdAt: Date.now(), execution: 'docker',
+    agent: 'build', model: null, status: 'active' };
+  if (scenario === 'closed') session.status = 'closed';
+  if (scenario === 'moved') session.workingDir = path.join(root, 'moved');
+  await store.save(session);
+  const directory = path.join(root, 'tasks', createHash('sha256').update(key).digest('hex'));
+  await mkdir(directory, { recursive: true });
+  const task_id = 't_' + '1'.repeat(32);
+  const created = Date.now();
+  await writeFile(path.join(directory, task_id + '.json'), JSON.stringify({
+    task_id, session_id: session.sessionId, directory: root, messageId: 'msg_fixture', status: 'PENDING',
+    prompt: 'private request', agent: 'build', model: null, created, updated: created, progress: [],
+    history: [{ state: 'PENDING', at: created }],
+  }));
+  const counts = { prompts: 0, starts: 0, turns: 0, checks: 0 };
+  for (const stream of [process.stdin, process.stdout]) {
+    const descriptor = Object.getOwnPropertyDescriptor(stream, 'isTTY');
+    Object.defineProperty(stream, 'isTTY', { configurable: true, value: scenario !== 'non-interactive' });
+    t.after(() => descriptor ? Object.defineProperty(stream, 'isTTY', descriptor) : delete stream.isTTY);
+  }
+  let answer, question, rejectPrompt, promptId, cancelled;
+  if (scenario === 'timeout') {
+    config.approvalTimeoutSec = 0.01;
+    t.mock.method(promptQueue, 'cancel', (id) => {
+      cancelled = id;
+      rejectPrompt(new Error('REQUEST_CANCELLED'));
+    });
+  }
+  t.mock.method(promptQueue, 'ask', async (text, id) => {
+    promptId = id;
+    counts.prompts++;
+    question = text;
+    return new Promise((resolve, reject) => { answer = resolve; rejectPrompt = reject; });
+  });
+  t.mock.method(DockerWorker.prototype, 'start', async () => {
+    counts.starts++;
+    return { url: 'http://localhost:1234', password: 'fixture' };
+  });
+  const workspace = path.join(root, 'workspace');
+  await mkdir(workspace);
+  t.mock.method(DockerWorker.prototype, 'checkout', async () => ({ workspace }));
+  t.mock.method(OpenCodeV2Backend.prototype, 'prepareTask', async () => {});
+  t.mock.method(OpenCodeV2Backend.prototype, 'sessionUsage', async () => ({}));
+  t.mock.method(OpenCodeV2Backend.prototype, 'runTurn', async () => {
+    counts.turns++;
+    return { outcome: 'succeeded' };
+  });
+  t.mock.method(DockerWorker.prototype, 'test', async () => {
+    counts.checks++;
+    return { status: 'completed', exitCode: 0, output: '' };
+  });
+  const tools = new OpenCodeSessionTools(config, {}, key, token);
+  const status = async () => JSON.parse((await tools.handle('opencode_get_status',
+    { task_id, opencode_token: token })).content[0].text).status;
+  const [first, second, active] = await Promise.all([status(), status(), tools.activeTasks()]);
+  if (['non-interactive', 'closed', 'moved'].includes(scenario)) {
+    await delay(50);
+    assert.equal(await status(), 'WAITING_FOR_APPROVAL');
+    assert.deepEqual(counts, { prompts: 0, starts: 0, turns: 0, checks: 0 });
+    return;
+  }
+  for (let i = 0; i < 100 && !answer && !counts.starts; i++) await delay(10);
+  assert.deepEqual(counts, { prompts: 1, starts: 0, turns: 0, checks: 0 });
+  assert.deepEqual([first, second, active], ['WAITING_FOR_APPROVAL', 'WAITING_FOR_APPROVAL', 1]);
+  assert.ok(question.includes(JSON.stringify(root)));
+  assert.ok(!question.includes(token) && !question.includes('private request'));
+  if (scenario === 'timeout') {
+    for (let i = 0; i < 100 && !cancelled; i++) await delay(10);
+    assert.ok(promptId);
+    assert.equal(cancelled, promptId);
+    assert.equal(await status(), 'WAITING_FOR_APPROVAL');
+    assert.deepEqual(counts, { prompts: 1, starts: 0, turns: 0, checks: 0 });
+    return;
+  }
+  answer('yes');
+  for (let i = 0; i < 100 && await tools.activeTasks(); i++) await delay(10);
+  assert.equal(await status(), 'COMPLETED');
+  assert.deepEqual(counts, { prompts: 1, starts: 1, turns: 1, checks: 1 });
+}

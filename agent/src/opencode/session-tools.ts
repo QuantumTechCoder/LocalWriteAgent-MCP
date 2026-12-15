@@ -6,7 +6,8 @@ import type { OpenCodeConfig } from './config.js';
 import type { OpenCodeServerManager } from './server-manager.js';
 import { SessionStore, type OwnedSession } from './session-store.js';
 import { DockerWorker } from './docker-worker.js';
-import { TaskProblem, TaskRunner } from './task-runner.js';
+import { promptQueue } from '../prompt/interactive.js';
+import { TaskProblem, TaskRunner, type RecoveryRequest } from './task-runner.js';
 import { redactOpenCode } from './redact.js';
 import { checkoutPatch, checkpointCheckout } from './review.js';
 import { openCodeError, openCodeJson } from './tools.js';
@@ -38,12 +39,8 @@ export class OpenCodeSessionTools {
   constructor(private readonly config: OpenCodeConfig, private readonly server: OpenCodeServerManager,
     relayKey: string, token = process.env.LOCALWRITEAGENT_OPENCODE_TOKEN) {
     this.store = new SessionStore(config.dataDir, relayKey, config.persistSessions);
-    this.tasks = new TaskRunner(config, relayKey, async (sessionId) => {
-      const record = await this.store.get(sessionId);
-      if (!record || record.status !== 'active' || record.execution !== 'docker' || !this.config.dockerTasks) {
-        throw new TaskProblem('SESSION_NOT_FOUND');
-      }
-      await this.checkBoundDirectory(record.workingDir);
+    this.tasks = new TaskRunner(config, relayKey, async (sessionId, directory) => {
+      const record = await this.workerSession(sessionId, directory);
       const worker = new DockerWorker(this.config.dataDir, record.sessionId);
       const endpoint = await worker.start(record.workingDir);
       const test = this.config.dockerTest;
@@ -55,10 +52,48 @@ export class OpenCodeSessionTools {
         },
         ...(test ? { test: (signal: AbortSignal) => worker.test(record.workingDir, test, signal) } : {}),
       };
-    });
+    }, (request, signal) => this.approveRecovery(request, signal));
     if (token && /^[A-Za-z0-9_-]{43,128}$/.test(token)) this.expectedToken = hash(token);
     if (config.dockerTasks && this.expectedToken) {
       void this.tasks.resume().catch(() => console.error('Could not load persisted OpenCode tasks.'));
+    }
+  }
+
+  private async workerSession(sessionId: string, directory: string) {
+    const record = await this.store.get(sessionId);
+    if (!record || record.status !== 'active' || record.execution !== 'docker' || !this.config.dockerTasks ||
+        record.workingDir !== directory || this.closing.has(sessionId)) {
+      throw new TaskProblem('SESSION_NOT_FOUND');
+    }
+    await this.checkBoundDirectory(directory);
+    return record;
+  }
+
+  private async approveRecovery(task: RecoveryRequest, signal: AbortSignal): Promise<boolean | undefined> {
+    if (!this.expectedToken || !this.config.enabled || this.config.approvalPolicy !== 'interactive' ||
+        (task.kind !== undefined && (task.kind !== 'verification' || !this.config.dockerTest)) ||
+        !process.stdin.isTTY || !process.stdout.isTTY) return;
+    await this.workerSession(task.session_id, task.directory);
+    if (signal.aborted) return;
+    const operation = task.kind === 'verification' ? 'resume verification' :
+      task.recoveryPhase === 'RUNNING' ? 'reconcile the existing turn' : 'submit the pending turn';
+    const scope = JSON.stringify(redactOpenCode(task.directory, {}));
+    const question = `Allow OpenCode to ${operation} for ${task.task_id} in ${scope}? This may start Docker and run checks. [y/N] `;
+    const id = randomUUID();
+    const cancel = () => promptQueue.cancel(id);
+    signal.addEventListener('abort', cancel, { once: true });
+    const timeout = setTimeout(cancel, this.config.approvalTimeoutSec * 1000);
+    try {
+      const answer = await promptQueue.ask(question, id);
+      if (/^(n|no)$/i.test(answer)) return false;
+      if (!/^(y|yes)$/i.test(answer) || signal.aborted) return;
+      await this.workerSession(task.session_id, task.directory);
+      return true;
+    } catch {
+      return;
+    } finally {
+      clearTimeout(timeout);
+      signal.removeEventListener('abort', cancel);
     }
   }
 
