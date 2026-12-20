@@ -15,6 +15,7 @@ type Progress = { seq: number; at: number; type: string; text: string };
 
 interface TaskRecord {
   kind?: 'verification';
+  recoveryPhase?: 'PENDING' | 'RUNNING';
   task_id: string;
   session_id: string;
   directory: string;
@@ -48,7 +49,14 @@ export class TaskProblem extends Error {
   constructor(readonly code: string) { super(code); }
 }
 
+export type RecoveryDecision = 'approve' | 'deny' | 'defer';
+const canRecover = (task: TaskRecord) => task.recoveryPhase === 'PENDING' || task.recoveryPhase === 'RUNNING';
+
+export type RecoveryRequest = Pick<TaskRecord, 'session_id' | 'directory' | 'task_id' | 'kind' | 'recoveryPhase'>;
+
 export class TaskRunner {
+  private readonly approvals = new Map<string, AbortController>();
+  private readonly approved = new Set<string>();
   private readonly directory: string;
   private readonly records = new Map<string, TaskRecord>();
   private readonly running = new Map<string, AbortController>();
@@ -56,12 +64,13 @@ export class TaskRunner {
   private loaded = false;
 
   constructor(private readonly config: OpenCodeConfig, ownerKey: string,
-    private readonly connect: (sessionId: string) => Promise<{
+    private readonly connect: (sessionId: string, directory: string) => Promise<{
       backend: TaskBackend;
       stop: () => Promise<void>;
       test?: (signal: AbortSignal) => Promise<DockerTestResult>;
       checkpoint?: (taskId: string, recover: boolean) => ReturnType<typeof checkpointCheckout>;
-    }>) {
+    }>,
+    private readonly approveRecovery?: (request: RecoveryRequest, signal: AbortSignal) => Promise<RecoveryDecision>) {
     const owner = createHash('sha256').update(ownerKey.toUpperCase()).digest('hex');
     this.directory = path.join(config.dataDir, 'tasks', owner);
   }
@@ -86,21 +95,34 @@ export class TaskRunner {
     return await this.enqueue(session, { kind: 'verification', prompt: '', agent: session.agent, model: null });
   }
 
+  async checkSubmission(session: OwnedSession, idempotencyKey?: string): Promise<void> {
+    await this.exclusive(async () => {
+      await this.load();
+      this.checkAvailability(session, idempotencyKey);
+    });
+  }
+
+  private checkAvailability(session: OwnedSession, idempotencyKey?: string) {
+    if (idempotencyKey) {
+      const prior = [...this.records.values()].find((task) =>
+        task.idempotencyKey === idempotencyKey && Date.now() - task.created < 86_400_000);
+      if (prior) return { task_id: prior.task_id, status: prior.status };
+    }
+    const live = [...this.records.values()].filter((task) => !terminal(task));
+    if (live.some((task) => task.session_id === session.sessionId)) throw new TaskProblem('SESSION_BUSY');
+    if (!this.config.queueWhenBusy &&
+        (live.length >= this.config.maxConcurrentTasks || live.some((task) => task.directory === session.workingDir))) {
+      throw new TaskProblem('DIRECTORY_BUSY');
+    }
+    return undefined;
+  }
+
   private async enqueue(session: OwnedSession, input: Pick<TaskRecord,
     'kind' | 'prompt' | 'agent' | 'model' | 'idempotencyKey' | 'budget' | 'retry_of' | 'criteria'>) {
     return await this.exclusive(async () => {
       await this.load();
-      if (input.idempotencyKey) {
-        const prior = [...this.records.values()].find((task) =>
-          task.idempotencyKey === input.idempotencyKey && Date.now() - task.created < 86_400_000);
-        if (prior) return { task_id: prior.task_id, status: prior.status };
-      }
-      const live = [...this.records.values()].filter((task) => !terminal(task));
-      if (live.some((task) => task.session_id === session.sessionId)) throw new TaskProblem('SESSION_BUSY');
-      if (!this.config.queueWhenBusy &&
-          (live.length >= this.config.maxConcurrentTasks || live.some((task) => task.directory === session.workingDir))) {
-        throw new TaskProblem('DIRECTORY_BUSY');
-      }
+      const prior = this.checkAvailability(session, input.idempotencyKey);
+      if (prior) return prior;
       const id = randomUUID().replaceAll('-', '');
       const now = Date.now();
       const task: TaskRecord = {
@@ -126,8 +148,14 @@ export class TaskRunner {
   async status(id: unknown) {
     return await this.exclusive(async () => {
       const task = await this.get(id);
+      const pending_approvals = [];
+      if (task.status === 'WAITING_FOR_APPROVAL' && !this.approved.has(task.task_id)) {
+        pending_approvals.push(canRecover(task)
+          ? 'Approve locally or restart the listener in an interactive terminal to retry approval.'
+          : 'Recovery phase unknown. Cancel this task and manually inspect the workspace before submitting a new request.');
+      }
       return {
-        task_id: task.task_id, status: task.status, pending_approvals: [],
+        task_id: task.task_id, status: task.status, pending_approvals,
         elapsed_sec: Math.floor(((task.finished ?? Date.now()) - task.created) / 1000),
         last_activity: new Date(task.updated).toISOString(),
         ...(task.error ? { error: { code: task.error, message: task.error, retryable: task.status === 'FAILED' } } : {}),
@@ -212,7 +240,11 @@ export class TaskRunner {
   async abort(id: unknown) {
     return await this.exclusive(async () => {
       const task = await this.get(id);
-      if (task.status === 'PENDING') await this.transition(task, 'CANCELLED');
+      if (task.status === 'PENDING' || task.status === 'WAITING_FOR_APPROVAL') {
+        await this.transition(task, 'CANCELLED');
+        this.approvals.get(task.task_id)?.abort();
+        this.approved.delete(task.task_id);
+      }
       if (!terminal(task)) this.running.get(task.task_id)?.abort();
       return { task_id: task.task_id, status: task.status };
     });
@@ -235,12 +267,14 @@ export class TaskRunner {
     setImmediate(() => {
       void this.exclusive(async () => {
         for (const task of this.records.values()) {
-          if (task.status !== 'PENDING' || this.running.size >= this.config.maxConcurrentTasks) continue;
+          const restored = task.status === 'WAITING_FOR_APPROVAL' && this.approved.has(task.task_id);
+          if ((!restored && task.status !== 'PENDING') || this.running.size >= this.config.maxConcurrentTasks) continue;
           if ([...this.running.keys()].some((id) => this.records.get(id)?.directory === task.directory)) continue;
           const stop = new AbortController();
           await this.transition(task, 'RUNNING');
+          this.approved.delete(task.task_id);
           this.running.set(task.task_id, stop);
-          void this.execute(task, stop, false).catch(() => console.error('Unable to persist the OpenCode task outcome.'));
+          void this.execute(task, stop, restored && task.recoveryPhase === 'RUNNING').catch(() => console.error('Unable to persist the OpenCode task outcome.'));
         }
       }).catch(() => console.error('Unable to schedule OpenCode tasks.'));
     });
@@ -258,7 +292,7 @@ export class TaskRunner {
     let started = recover && !verification;
     let checkpoint: Awaited<ReturnType<typeof checkpointCheckout>> | undefined;
     try {
-      connection = await this.connectWithRecovery(task.session_id, signal, recover);
+      connection = await this.connectWithRecovery(task, signal, recover);
       signal.throwIfAborted();
       if (verification) {
         if (!connection.test && !task.tests) throw new TaskProblem('TEST_EXECUTION_UNAVAILABLE');
@@ -339,13 +373,13 @@ export class TaskRunner {
     });
   }
 
-  private async connectWithRecovery(sessionId: string, signal: AbortSignal, recover: boolean) {
-    if (!recover) return await this.connect(sessionId);
+  private async connectWithRecovery(task: TaskRecord, signal: AbortSignal, recover: boolean) {
+    if (!recover) return await this.connect(task.session_id, task.directory);
     const deadline = Date.now() + this.config.staleFailAfterSec * 1000;
     for (let backoff = 1000; ; backoff = Math.min(backoff * 2, 30_000)) {
       signal.throwIfAborted();
       try {
-        return await this.connect(sessionId);
+        return await this.connect(task.session_id, task.directory);
       } catch (error) {
         if (error instanceof TaskProblem || Date.now() >= deadline) throw error;
         await delay(Math.min(backoff, deadline - Date.now()), undefined, { signal });
@@ -393,14 +427,38 @@ export class TaskRunner {
       return task;
     }));
     records.sort((a, b) => a.created - b.created);
+    for (const task of records) {
+      if (task.status === 'PENDING' || task.status === 'RUNNING') {
+        task.recoveryPhase = task.status;
+        await this.transition(task, 'WAITING_FOR_APPROVAL');
+      }
+    }
     for (const task of records) this.records.set(task.task_id, task);
     this.loaded = true;
-    for (const task of records.filter((task) => !terminal(task) && task.status !== 'PENDING')) {
-      const stop = new AbortController();
-      this.running.set(task.task_id, stop);
-      void this.execute(task, stop, true).catch(() => console.error('Unable to reconcile the OpenCode task.'));
+    for (const task of records) {
+      if (task.status !== 'WAITING_FOR_APPROVAL' || !canRecover(task)) continue;
+      void this.requestRecovery(task).catch(() => console.error('Unable to restore the OpenCode task.'));
     }
-    this.kick();
+  }
+
+  private async requestRecovery(task: TaskRecord): Promise<void> {
+    if (!this.approveRecovery) return;
+    const cancel = new AbortController();
+    this.approvals.set(task.task_id, cancel);
+    try {
+      const { task_id, session_id, directory, kind, recoveryPhase } = task;
+      const decision = await this.approveRecovery({ task_id, session_id, directory, kind, recoveryPhase }, cancel.signal);
+      await this.exclusive(async () => {
+        if (task.status !== 'WAITING_FOR_APPROVAL' || cancel.signal.aborted) return;
+        if (decision === 'deny') await this.transition(task, 'CANCELLED');
+        if (decision === 'approve') {
+          this.approved.add(task_id);
+          this.kick();
+        }
+      });
+    } finally {
+      this.approvals.delete(task.task_id);
+    }
   }
 
   private async save(task: TaskRecord): Promise<void> {

@@ -18,6 +18,34 @@ const image = 'ghcr.io/anomalyco/opencode@sha256:43f16071bfdb76c734c30d9b93d56cb
 const workerDirectory = '/workspace';
 const port = '4096/tcp';
 
+function containerUser(): string {
+  // Docker Desktop maps Windows bind mounts into a Linux VM.
+  if (process.platform === 'win32') return '1000:1000';
+  const uid = process.getuid?.();
+  const gid = process.getgid?.();
+  if (!uid || gid === undefined) throw new Error('Docker execution requires a non-root local user.');
+  return `${uid}:${gid}`;
+}
+
+function dockerEnv() {
+  const { PATH, HOME, USERPROFILE, SystemRoot } = process.env;
+  return { PATH, HOME, USERPROFILE, SystemRoot };
+}
+
+export function isLocalDockerHost(host: string, platform = process.platform): boolean {
+  if (platform === 'win32') {
+    return host === 'npipe:////./pipe/docker_engine' || host === 'npipe:////./pipe/dockerDesktopLinuxEngine';
+  }
+  return /^unix:\/\/\/[^\r\n]+$/.test(host);
+}
+
+export function matchesSource(source: string, expected: string, platform = process.platform): boolean {
+  if (source === expected) return true;
+  if (platform !== 'win32' || !/^[A-Za-z]:\\/.test(expected)) return false;
+  const drivePath = expected.charAt(0).toLowerCase() + expected.slice(2).replaceAll('\\', '/');
+  return source === '/run/desktop/mnt/host/' + drivePath || source === '/host_mnt/' + drivePath;
+}
+
 const workerConfig = {
   update: 'disable',
   snapshots: false,
@@ -63,10 +91,7 @@ export class DockerWorker {
   }
 
   async start(source: string) {
-    const uid = process.getuid?.();
-    const gid = process.getgid?.();
-    if (!uid || gid === undefined) throw new Error('Docker workspaces require a non-root local user.');
-    const user = `${uid}:${gid}`;
+    const user = containerUser();
     const { workspace, commit } = await this.checkout(source);
     const state = path.join(this.directory, 'state');
     if (workspace.includes(',') || state.includes(',')) throw new Error('Docker workspace paths cannot contain commas.');
@@ -120,9 +145,7 @@ export class DockerWorker {
 
   async test(source: string, settings: { image: string; command: string[] }, signal: AbortSignal): Promise<DockerTestResult> {
     const host = await this.localContext();
-    const uid = process.getuid?.();
-    const gid = process.getgid?.();
-    if (!uid || gid === undefined) throw new Error('Docker tests require a non-root local user.');
+    const user = containerUser();
     const stage = await this.checkout(source);
     await validateTree(stage.workspace);
     const temporary = await mkdtemp(path.join(this.directory, '.test-'));
@@ -140,10 +163,10 @@ export class DockerWorker {
           '--network', 'none', '--cap-drop', 'ALL', '--security-opt', 'no-new-privileges',
           '--read-only', '--tmpfs', '/tmp:rw,nosuid,nodev,size=128m',
           '--memory', '1536m', '--pids-limit', '128', '--cpus', '2',
-          '--user', `${uid}:${gid}`, '--env', 'HOME=/tmp', '--workdir', workerDirectory,
+          '--user', user, '--env', 'HOME=/tmp', '--workdir', workerDirectory,
           '--mount', `type=bind,source=${temporary},target=${workerDirectory}`,
           '--entrypoint', command, settings.image, ...args,
-        ], { signal, maxBuffer: 256 * 1024, env: { PATH: process.env.PATH, HOME: process.env.HOME } });
+        ], { signal, maxBuffer: 256 * 1024, env: dockerEnv() });
         return { status: 'completed', exitCode: 0, output: stdout + stderr };
       } catch (error) {
         if (signal.aborted) {
@@ -191,7 +214,7 @@ export class DockerWorker {
 
   private async localContext(): Promise<string> {
     const host = (await this.docker(['context', 'inspect', '--format', '{{.Endpoints.docker.Host}}'])).trim();
-    if (!/^unix:\/\/\/[^\r\n]+$/.test(host)) throw new Error('Docker execution requires a local Unix-socket context.');
+    if (!isLocalDockerHost(host)) throw new Error('Docker execution requires a local Docker socket or Docker Desktop pipe.');
     return host;
   }
 
@@ -215,8 +238,8 @@ export class DockerWorker {
         !info.HostConfig.CapDrop.includes('ALL') || !info.HostConfig.SecurityOpt.some((option) =>
           option.startsWith('no-new-privileges')) ||
         mounts.length !== 2 ||
-        !mounts.some((mount) => mount.Type === 'bind' && mount.Source === workspace && mount.Destination === workerDirectory) ||
-        !mounts.some((mount) => mount.Type === 'bind' && mount.Source === state && mount.Destination === '/state')) {
+        !mounts.some((mount) => mount.Type === 'bind' && matchesSource(mount.Source, workspace) && mount.Destination === workerDirectory) ||
+        !mounts.some((mount) => mount.Type === 'bind' && matchesSource(mount.Source, state) && mount.Destination === '/state')) {
       throw new Error('Docker worker configuration did not match the managed profile.');
     }
   }
@@ -224,7 +247,7 @@ export class DockerWorker {
   private async docker(args: string[], host?: string, extra: NodeJS.ProcessEnv = {}): Promise<string> {
     const { stdout } = await exec('docker', host ? ['--host', host, ...args] : args, {
       timeout: 15_000, maxBuffer: 1024 * 1024,
-      env: { PATH: process.env.PATH, HOME: process.env.HOME, ...extra },
+      env: { ...dockerEnv(), ...extra },
     });
     return stdout;
   }

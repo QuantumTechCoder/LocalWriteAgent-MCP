@@ -59,7 +59,7 @@ export class TunnelClient {
 
     this.ws.on('open', () => {
       this.reconnectAttempt = 0;
-      console.log(chalk.bold.green(`✔ Connected to relay! Tunnel is active with session key: ${chalk.cyan(this.sessionKey)}`));
+      console.log(chalk.bold.green(`✔ Connected to relay! Tunnel is active.`));
       console.log(chalk.dim(`Waiting for tool invocations from Claude...\n`));
     });
 
@@ -120,7 +120,9 @@ export class TunnelClient {
         console.log(chalk.bold.blue(`▶ Tool call: ${chalk.white(toolName)} (id: ${request.id})`));
 
         const allowed = toolName === 'opencode_run_tests' ? openCodeTestsVerified : openCodeManifestVerified;
-        const result = typeof toolName === 'string' && toolName.startsWith('opencode_') && !allowed
+        const key = request.params?.arguments?.session_key;
+        const verified = allowed && typeof key === 'string' && key.toUpperCase() === this.sessionKey.toUpperCase();
+        const result = typeof toolName === 'string' && toolName.startsWith('opencode_') && !verified
           ? openCodeError('OPENCODE_UNAVAILABLE', 'The current relay connection has not been verified.')
           : await this.rpcHandler.handleRequest(request);
 
@@ -151,7 +153,7 @@ export class TunnelClient {
       }
 
       if (code === 4009) {
-        console.error(chalk.bold.red(`❌ Session key '${this.sessionKey}' is already active on the relay. Choose another key or terminate the existing session.`));
+        console.error(chalk.bold.red(`❌ Session key is already active on the relay. Choose another key or terminate the existing session.`));
         process.exit(1);
       }
 

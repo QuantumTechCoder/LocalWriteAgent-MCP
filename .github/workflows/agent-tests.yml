@@ -1,0 +1,71 @@
+name: Agent tests
+on:
+  push:
+    paths:
+      - 'agent/**'
+      - 'test/**'
+      - 'relay/**'
+      - 'package*.json'
+      - '.github/workflows/agent-tests.yml'
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm ci
+      - run: npm run build:agent
+      - run: npm test
+      - name: Install terminal test dependency
+        shell: bash
+        timeout-minutes: 3
+        run: npm install --prefix "$RUNNER_TEMP/terminal" --no-save --foreground-scripts node-pty@1.1.0
+      - name: Check interactive OpenCode setup in native shells
+        shell: bash
+        timeout-minutes: 2
+        run: |
+          NODE_PATH="$RUNNER_TEMP/terminal/node_modules" node --test test/opencode-terminal-pty.cjs
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install relay dependencies without the optional Hugging Face GPU runtime
+        shell: bash
+        run: |
+          grep -v '^spaces' relay/requirements.txt > relay-ci.txt
+          python -m pip install -r relay-ci.txt
+      - name: Test relay and listener together
+        shell: bash
+        env:
+          GRADIO_ANALYTICS_ENABLED: 'False'
+          PYTHONUTF8: '1'
+        run: |
+          node --version
+          python --version
+          docker --version || true
+          python -m unittest relay.test_opencode
+          if [[ "$RUNNER_OS" == "Linux" ]]; then
+            docker pull ghcr.io/anomalyco/opencode@sha256:43f16071bfdb76c734c30d9b93d56cbfd6702846f821ac28ada5d2dc386ba15a
+            export LWA_LIVE_WORKER=1
+            docker pull node:22-bookworm-slim
+            LWA_TEST_IMAGE=$(docker image inspect node:22-bookworm-slim --format '{{.Id}}')
+            export LWA_TEST_IMAGE
+          fi
+          python -m uvicorn relay.app:app --host 127.0.0.1 --port 17864 &
+          server=$!
+          trap 'kill "$server" || true' EXIT
+          node --test test/opencode-smoke.mjs

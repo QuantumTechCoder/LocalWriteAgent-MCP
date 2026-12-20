@@ -530,6 +530,11 @@ OPENCODE_TESTS_TOOL = opencode_tool(
     "opencode_run_tests", "Queue locally configured checks in an offline Docker copy without using a model.",
     session_fields={"session_id": OPENCODE_SESSION_ID}, required=("session_id",),
 )
+PUBLIC_TOOLS = [*MCP_TOOLS, *OPENCODE_TOOLS, OPENCODE_TESTS_TOOL]
+PUBLIC_TOOLS_SHA256 = hashlib.sha256(
+    json.dumps(PUBLIC_TOOLS, sort_keys=True, separators=(",", ":")).encode("utf-8")
+).hexdigest()
+TOOL_NAMES = {tool["name"] for tool in PUBLIC_TOOLS}
 OPENCODE_TOOL_NAMES = {tool["name"] for tool in [*OPENCODE_TOOLS, OPENCODE_TESTS_TOOL]}
 
 # ---------------------------------------------------------------------------
@@ -740,7 +745,6 @@ async def websocket_tunnel(websocket: WebSocket):
 
 
 @app.post("/mcp")
-@app.post("/mcp/opencode")
 async def mcp_post_handler(request: Request):
     headers = {k.lower(): v for k, v in request.headers.items()}
     client_ip = get_client_ip(headers, request.client.host if request.client else "unknown")
@@ -763,7 +767,6 @@ async def mcp_post_handler(request: Request):
 
     method = body.get("method")
     req_id = body.get("id")
-    is_opencode = request.url.path.endswith("/mcp/opencode")
 
     # 1. initialize
     if method == "initialize":
@@ -808,7 +811,7 @@ async def mcp_post_handler(request: Request):
                 "jsonrpc": "2.0",
                 "id": req_id,
                 "result": {
-                    "tools": [*OPENCODE_TOOLS, OPENCODE_TESTS_TOOL] if is_opencode else MCP_TOOLS,
+                    "tools": PUBLIC_TOOLS,
                 },
             }
         )
@@ -823,12 +826,10 @@ async def mcp_post_handler(request: Request):
                 "jsonrpc": "2.0", "id": req_id,
                 "error": {"code": -32602, "message": "Tool name must be a string"},
             })
-        if (is_opencode and tool_name not in OPENCODE_TOOL_NAMES) or (
-            not is_opencode and tool_name.startswith("opencode_")
-        ):
+        if tool_name not in TOOL_NAMES or not isinstance(args, dict):
             return JSONResponse(content={
                 "jsonrpc": "2.0", "id": req_id,
-                "error": {"code": -32602, "message": "Tool unavailable on this connector"},
+                "error": {"code": -32602, "message": "Unknown tool or invalid arguments"},
             })
         session_key = str(args.get("session_key", "")).upper()
         s_hash = hash_key(session_key)
@@ -865,7 +866,7 @@ async def mcp_post_handler(request: Request):
             )
 
         rate_limiter.reset(client_ip)
-        if is_opencode and not session_registry.supports_opencode(session_key, tool_name):
+        if tool_name in OPENCODE_TOOL_NAMES and not session_registry.supports_opencode(session_key, tool_name):
             return JSONResponse(content={
                 "jsonrpc": "2.0", "id": req_id,
                 "result": {"isError": True, "content": [{"type": "text", "text": json.dumps({
@@ -902,28 +903,22 @@ async def mcp_get_handler():
             "transport": "Streamable HTTP / SSE",
             "endpoint": "/mcp",
             "active_tunnels": session_registry.count(),
-            "tools_sha256": MCP_TOOLS_SHA256,
+            "tools_sha256": PUBLIC_TOOLS_SHA256,
         }
     )
-
-
-@app.get("/mcp/opencode")
-async def opencode_get_handler():
-    return Response(status_code=405, headers={"Allow": "POST, DELETE"})
 
 
 @app.get("/mcp/tools")
 async def mcp_tools_manifest():
     return JSONResponse(
         content={
-            "tools": MCP_TOOLS,
-            "sha256": MCP_TOOLS_SHA256,
+            "tools": PUBLIC_TOOLS,
+            "sha256": PUBLIC_TOOLS_SHA256,
         }
     )
 
 
 @app.delete("/mcp")
-@app.delete("/mcp/opencode")
 async def mcp_delete_handler(request: Request):
     headers = {k.lower(): v for k, v in request.headers.items()}
     mcp_sid = headers.get("mcp-session-id")

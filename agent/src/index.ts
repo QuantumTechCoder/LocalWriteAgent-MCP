@@ -43,7 +43,7 @@ async function main(): Promise<void> {
     if (!isValidSessionKey(sessionKey)) {
       console.error(
         chalk.red(
-          `Invalid session key '${sessionKey}'. Key must be 10 uppercase alphanumeric characters with at least 8 distinct characters.`
+          `Invalid session key. Key must be 10 uppercase alphanumeric characters with at least 8 distinct characters.`
         )
       );
       process.exit(1);
@@ -85,7 +85,7 @@ async function main(): Promise<void> {
   const rpcHandler = new RpcHandler(sandbox, permissions, openCode, openCodeSessions);
 
   // Print startup banner
-  printBanner(sessionKey, sandbox.getCanonicalCwd(), options.autoApprove, options.relay);
+  printBanner(process.stdout.isTTY ? sessionKey : '[hidden]', sandbox.getCanonicalCwd(), options.autoApprove, options.relay);
 
   // Initialize and connect tunnel
   const client = new TunnelClient({

@@ -54,7 +54,7 @@ export async function prepareCheckout(source: string, stageDir: string): Promise
   const existing = await existingCheckout(directory, stageDir);
   if (existing) return existing;
   const top = (await git(directory, ['rev-parse', '--show-toplevel'])).toString().trimEnd();
-  if (top !== directory) throw new Error('Docker execution requires the approved directory to be the Git repository root.');
+  if (path.normalize(top) !== directory) throw new Error('Docker execution requires the approved directory to be the Git repository root.');
   const commit = (await git(directory, ['rev-parse', '--verify', 'HEAD^{commit}'])).toString().trim();
   if (!/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(commit)) throw new Error('Invalid Git commit.');
   const tree = (await git(directory, ['ls-tree', '-rz', '--full-tree', commit])).toString('utf8');

@@ -6,7 +6,8 @@ import type { OpenCodeConfig } from './config.js';
 import type { OpenCodeServerManager } from './server-manager.js';
 import { SessionStore, type OwnedSession } from './session-store.js';
 import { DockerWorker } from './docker-worker.js';
-import { TaskProblem, TaskRunner } from './task-runner.js';
+import { promptQueue } from '../prompt/interactive.js';
+import { TaskProblem, TaskRunner, type RecoveryDecision, type RecoveryRequest } from './task-runner.js';
 import { redactOpenCode } from './redact.js';
 import { checkoutPatch, checkpointCheckout } from './review.js';
 import { openCodeError, openCodeJson } from './tools.js';
@@ -16,6 +17,8 @@ type SessionTool = 'opencode_create_session' | 'opencode_list_sessions' | 'openc
   'opencode_get_diff' | 'opencode_compact_context' | 'opencode_get_usage' | 'opencode_run_tests';
 type TaskTool = 'opencode_run_task' | 'opencode_get_status' | 'opencode_get_progress' | 'opencode_abort_task' |
   'opencode_get_result' | 'opencode_get_logs' | 'opencode_retry_task';
+type Approve = (directory: string, effect?: string) => Promise<boolean>;
+const denied = () => openCodeError('OPENCODE_PERMISSION_DENIED', 'Local approval was not granted.');
 type Input = Record<string, unknown>;
 
 const hash = (value: string) => createHash('sha256').update(value).digest();
@@ -36,12 +39,8 @@ export class OpenCodeSessionTools {
   constructor(private readonly config: OpenCodeConfig, private readonly server: OpenCodeServerManager,
     relayKey: string, token = process.env.LOCALWRITEAGENT_OPENCODE_TOKEN) {
     this.store = new SessionStore(config.dataDir, relayKey, config.persistSessions);
-    this.tasks = new TaskRunner(config, relayKey, async (sessionId) => {
-      const record = await this.store.get(sessionId);
-      if (!record || record.status !== 'active' || record.execution !== 'docker' || !this.config.dockerTasks) {
-        throw new TaskProblem('SESSION_NOT_FOUND');
-      }
-      await this.checkBoundDirectory(record.workingDir);
+    this.tasks = new TaskRunner(config, relayKey, async (sessionId, directory) => {
+      const record = await this.workerSession(sessionId, directory);
       const worker = new DockerWorker(this.config.dataDir, record.sessionId);
       const endpoint = await worker.start(record.workingDir);
       const test = this.config.dockerTest;
@@ -53,10 +52,50 @@ export class OpenCodeSessionTools {
         },
         ...(test ? { test: (signal: AbortSignal) => worker.test(record.workingDir, test, signal) } : {}),
       };
-    });
+    }, (request, signal) => this.approveRecovery(request, signal));
     if (token && /^[A-Za-z0-9_-]{43,128}$/.test(token)) this.expectedToken = hash(token);
     if (config.dockerTasks && this.expectedToken) {
       void this.tasks.resume().catch(() => console.error('Could not load persisted OpenCode tasks.'));
+    }
+  }
+
+  private async workerSession(sessionId: string, directory: string) {
+    const record = await this.store.get(sessionId);
+    if (!record || record.status !== 'active' || record.execution !== 'docker' || !this.config.dockerTasks ||
+        record.workingDir !== directory || this.closing.has(sessionId)) {
+      throw new TaskProblem('SESSION_NOT_FOUND');
+    }
+    await this.checkBoundDirectory(directory);
+    return record;
+  }
+
+  private async approveRecovery(task: RecoveryRequest, signal: AbortSignal): Promise<RecoveryDecision> {
+    if (!this.expectedToken || !this.config.enabled || this.config.approvalPolicy !== 'interactive' ||
+        (task.kind !== undefined && (task.kind !== 'verification' || !this.config.dockerTest)) ||
+        !process.stdin.isTTY || !process.stdout.isTTY) return 'defer';
+    await this.workerSession(task.session_id, task.directory);
+    if (signal.aborted) return 'defer';
+    const operation = task.kind === 'verification' ? 'resume verification' :
+      task.recoveryPhase === 'RUNNING' ? 'reconcile the existing turn' : 'submit the pending turn';
+    // Keep the workspace identifiable even when the listener starts inside it.
+    const { HOME, PWD, OLDPWD, INIT_CWD, ...env } = process.env;
+    const scope = JSON.stringify(redactOpenCode(task.directory, env));
+    const question = `Allow OpenCode to ${operation} for ${task.task_id} in ${scope}? This may start Docker and run checks. [y]es / [n]o / [a]lways for this workspace this session: `;
+    const id = randomUUID();
+    const cancel = () => promptQueue.cancel(id);
+    signal.addEventListener('abort', cancel, { once: true });
+    const timeout = setTimeout(cancel, this.config.approvalTimeoutSec * 1000);
+    try {
+      const answer = await promptQueue.ask(question, id);
+      if (/^(n|no)$/i.test(answer)) return 'deny';
+      if (!/^(y|yes)$/i.test(answer) || signal.aborted) return 'defer';
+      await this.workerSession(task.session_id, task.directory);
+      return 'approve';
+    } catch {
+      return 'defer';
+    } finally {
+      clearTimeout(timeout);
+      signal.removeEventListener('abort', cancel);
     }
   }
 
@@ -64,7 +103,7 @@ export class OpenCodeSessionTools {
     return this.config.dockerTasks && this.expectedToken ? await this.tasks.activeCount() : 0;
   }
 
-  async handle(name: SessionTool | TaskTool, args: Input) {
+  async handle(name: SessionTool | TaskTool, args: Input, approve: Approve) {
     if (!this.expectedToken || typeof args.opencode_token !== 'string' || args.opencode_token.length > 128 ||
         !timingSafeEqual(this.expectedToken, hash(args.opencode_token))) {
       return openCodeError('OPENCODE_UNAUTHORIZED', 'A valid local OpenCode connector token is required.');
@@ -72,15 +111,15 @@ export class OpenCodeSessionTools {
     try {
       switch (name) {
         case 'opencode_run_task':
-          return await this.submit(args);
+          return await this.submit(args, approve);
         case 'opencode_get_status':
           return openCodeJson(await this.tasks.status(args.task_id));
         case 'opencode_get_result':
           return openCodeJson(await this.tasks.result(args.task_id));
         case 'opencode_retry_task':
-          return await this.retry(args);
+          return await this.retry(args, approve);
         case 'opencode_get_usage':
-          return await this.usage(args);
+          return await this.usage(args, approve);
         case 'opencode_get_diff':
           if (args.task_id !== undefined) {
             const cursor = args.cursor ?? '0';
@@ -110,7 +149,7 @@ export class OpenCodeSessionTools {
           return openCodeJson(await this.tasks.abort(args.task_id));
       }
       if (name === 'opencode_list_sessions') return await this.list(args);
-      if (name === 'opencode_create_session') return await this.create(args);
+      if (name === 'opencode_create_session') return await this.create(args, approve);
       const record = await this.store.get(args.session_id);
       if (!record) return notFound();
       if (name === 'opencode_run_tests') {
@@ -122,7 +161,8 @@ export class OpenCodeSessionTools {
           return openCodeError('INVALID_STATE', 'Only the owned session is accepted; checks are configured locally.');
         }
         if (this.closing.has(record.sessionId)) return openCodeError('SESSION_BUSY', 'The session is being closed.');
-        await this.checkBoundDirectory(record.workingDir);
+        await this.tasks.checkSubmission(record);
+        if (!await this.approveBoundDirectory(record.workingDir, approve)) return denied();
         return openCodeJson(await this.tasks.submitVerification(record));
       }
       if (name === 'opencode_get_diff') return await this.diff(record, args.cursor);
@@ -132,7 +172,7 @@ export class OpenCodeSessionTools {
           return openCodeError('INVALID_STATE', 'Compaction is available for Docker sessions only.');
         }
         if (await this.tasks.sessionBusy(record.sessionId)) return openCodeError('SESSION_BUSY', 'The session has an active task.');
-        await this.checkBoundDirectory(record.workingDir);
+        if (!await this.approveBoundDirectory(record.workingDir, approve)) return denied();
         const backend = await this.backend(record);
         if (!backend) return openCodeError('OPENCODE_UNAVAILABLE', 'The session worker is unavailable.', true);
         return await backend.compactSession(record.sessionId) ? openCodeJson({ requested: true }) :
@@ -142,22 +182,25 @@ export class OpenCodeSessionTools {
         const mode = args.mode ?? 'archive';
         if (mode !== 'archive' && mode !== 'delete') return openCodeError('INVALID_STATE', 'Invalid close mode.');
         if (record.status === 'closed') return openCodeJson({ closed: true });
+        if (await this.tasks.sessionBusy(record.sessionId)) return openCodeError('SESSION_BUSY', 'The session has an active task.');
+        const effect = mode === 'delete' ? 'Delete this OpenCode session.' : 'Archive this OpenCode session.';
+        if (!await this.approveBoundDirectory(record.workingDir, approve, effect)) return denied();
         return await this.close(record.sessionId, record.workingDir, mode);
       }
 
-      let usage: TokenUsage = {
+      const current = await this.sessionUsage(record, approve);
+      if (current === false) return denied();
+      const usage: TokenUsage = current ?? {
         input: null, output: null, reasoning: null, cache_read: null, cache_write: null, total: null,
         cost_usd: null, cost_source: 'unavailable', provider: record.model?.provider ?? null,
         model: record.model?.model ?? null,
       };
-      if (record.status !== 'closed') {
-        await this.checkBoundDirectory(record.workingDir);
-        const backend = await this.backend(record);
-        if (backend) usage = await backend.sessionUsage(record.sessionId);
-      }
       return openCodeJson({
         session_id: record.sessionId, working_dir: record.workingDir, agent: record.agent,
-        model: record.model, tasks: [], usage, context: null,
+        model: usage.provider && usage.model
+          ? { provider: usage.provider, model: usage.model }
+          : record.model,
+        tasks: [], usage, context: null,
       });
     } catch (error) {
       if (error instanceof DirectoryNotAllowed || error instanceof TaskProblem) return openCodeError(error.code, error.message);
@@ -183,20 +226,23 @@ export class OpenCodeSessionTools {
     });
   }
 
-  private async usage(args: Input) {
+  private async sessionUsage(record: OwnedSession, approve: Approve): Promise<TokenUsage | null | false> {
+    if (record.status === 'closed') return null;
+    if (!await this.approveBoundDirectory(record.workingDir, approve)) return false;
+    const backend = await this.backend(record);
+    return backend ? backend.sessionUsage(record.sessionId) : null;
+  }
+
+  private async usage(args: Input, approve: Approve) {
     const task = args.task_id === undefined ? null : await this.tasks.usage(args.task_id);
     const record = await this.store.get(task?.sessionId ?? args.session_id);
     if (!record) return notFound();
-    let session: TokenUsage | null = null;
-    if (record.status !== 'closed') {
-      await this.checkBoundDirectory(record.workingDir);
-      const backend = await this.backend(record);
-      if (backend) session = await backend.sessionUsage(record.sessionId);
-    }
+    const session = await this.sessionUsage(record, approve);
+    if (session === false) return denied();
     return openCodeJson({ ...(task ? { task: task.usage } : {}), session, notes: ['context usage unsupported'] });
   }
 
-  private async retry(args: Input) {
+  private async retry(args: Input, approve: Approve) {
     if (!this.config.dockerTasks) return openCodeError('OPENCODE_DISABLED', 'Docker task execution is disabled.');
     const previous = await this.tasks.retryInput(args.task_id);
     const record = await this.store.get(previous.sessionId);
@@ -215,12 +261,14 @@ export class OpenCodeSessionTools {
       return openCodeError('INVALID_STATE', 'Staged changes are present. Review them before allowing a retry.');
     }
     const prompt = extra ? `${previous.prompt}\n\n## Retry instructions\n${redactOpenCode(extra)}` : previous.prompt;
+    await this.tasks.checkSubmission(record);
+    if (!await approve(record.workingDir)) return denied();
     const task = await this.tasks.submit(record, prompt, previous.agent, previous.model, undefined, previous.budget,
       previous.taskId, previous.criteria);
     return openCodeJson({ ...task, retry_of: previous.taskId });
   }
 
-  private async submit(args: Input) {
+  private async submit(args: Input, approve: Approve) {
     if (!this.config.dockerTasks) return openCodeError('OPENCODE_DISABLED', 'Docker task execution is disabled.');
     const record = await this.store.get(args.session_id);
     if (!record) return notFound();
@@ -250,7 +298,9 @@ export class OpenCodeSessionTools {
       '## Final response\nEnd with a single <final_report> block containing JSON with summary, acceptance_criteria (criterion, status, evidence), warnings, blockers, and next_actions. Status is met, not_met, or unknown. Report only what you actually verified.',
     ];
     const budget = this.budget(args.budget);
+    await this.tasks.checkSubmission(record, key);
     const model = typeof provider === 'string' && typeof modelId === 'string' ? { provider, model: modelId } : null;
+    if (!await approve(record.workingDir)) return denied();
     return openCodeJson(await this.tasks.submit(record, redactOpenCode(sections.join('\n\n')), agent, model, key,
       budget, undefined, criteria?.map((item) => redactOpenCode(item))));
   }
@@ -289,7 +339,7 @@ export class OpenCodeSessionTools {
     return connection?.projectConfigDisabled ? new OpenCodeV2Backend(connection.url, connection.password) : null;
   }
 
-  private async create(args: Input) {
+  private async create(args: Input, approve: Approve) {
     const directory = await resolveWorkspace(args.working_dir, this.config.allowedDirectories);
     const title = args.title;
     const requested = args.agent ?? this.config.defaultAgent;
@@ -302,6 +352,7 @@ export class OpenCodeSessionTools {
           (typeof provider === 'string' && provider.length > 0 && typeof modelId === 'string' && modelId.length > 0))) {
       return openCodeError('INVALID_STATE', 'Invalid session title, agent, or provider/model pair.');
     }
+    if (!await approve(directory)) return denied();
     const sessionId = this.config.dockerTasks ? `ses_${randomUUID().replaceAll('-', '')}` : undefined;
     const worker = sessionId ? new DockerWorker(this.config.dataDir, sessionId) : undefined;
     let saved = false;
@@ -357,6 +408,11 @@ export class OpenCodeSessionTools {
       })),
       next_cursor: offset + 20 < sessions.length ? String(offset + 20) : null,
     });
+  }
+
+  private async approveBoundDirectory(directory: string, approve: Approve, effect?: string): Promise<boolean> {
+    await this.checkBoundDirectory(directory);
+    return approve(directory, effect);
   }
 
   private async checkBoundDirectory(directory: string): Promise<void> {

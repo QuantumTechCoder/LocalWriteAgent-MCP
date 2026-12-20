@@ -119,7 +119,7 @@ test('a restarted runner attaches to the recorded prompt without submitting it a
     checkpoint: (id, recovering) => checkpointCheckout(checkout, id, recovering),
     test: async () => ({ status: 'completed', exitCode: 0, output: 'verified after restart' }),
     stop: async () => {},
-  }));
+  }), async () => 'approve');
   await runner.resume();
   await state(runner, taskId, 'COMPLETED');
   assert.equal(reattached, true);
@@ -151,4 +151,85 @@ test('manual verification runs the configured checks without submitting a model 
   assert.equal(result.token_usage.task, null);
   assert.deepEqual(result.tests.commands.map((command) => command.exit_code), [0]);
   assert.equal((await runner.logs(task.task_id, 0)).text, 'HTTP checks passed');
+});
+
+test('restored tasks require separate decisions across reads, cancellation, queue wakes and restarts', async (t) => {
+  const dataDir = await mkdtemp(path.join(os.tmpdir(), 'lwa-approval-'));
+  t.after(() => rm(dataDir, { recursive: true, force: true }));
+  const config = validateOpenCodeConfig({ dataDir });
+  const key = 'OWNERA1234';
+  const directory = path.join(dataDir, 'tasks', createHash('sha256').update(key).digest('hex'));
+  await mkdir(directory, { recursive: true });
+  const ids = [];
+  for (const [index, extra] of [
+    { status: 'PENDING' },
+    { status: 'PENDING' },
+    { status: 'PENDING' },
+    { status: 'RUNNING', testStarted: true },
+    { status: 'RUNNING', testStarted: true, tests: { status: 'completed', exitCode: 0, output: 'saved' } },
+    { status: 'CANCELLED' },
+    { status: 'COMPLETED' },
+    { status: 'WAITING_FOR_APPROVAL', recoveryPhase: 'unknown' },
+    { status: 'WAITING_FOR_APPROVAL' },
+  ].entries()) {
+    const task_id = 't_' + String(index).repeat(32);
+    ids.push(task_id);
+    const created = Date.now() + index;
+    await writeFile(path.join(directory, task_id + '.json'), JSON.stringify({
+      task_id, session_id: 'ses_' + index, directory: dataDir, kind: 'verification',
+      created, updated: created, progress: [], history: [{ state: extra.status, at: created }], ...extra,
+    }));
+  }
+  const starts = [];
+  let checks = 0;
+  const connect = async (session) => {
+    starts.push(session);
+    return { backend: {}, test: async () => {
+      checks++;
+      return { status: 'completed', exitCode: 0, output: 'new' };
+    } };
+  };
+  const blocked = new TaskRunner(config, key, connect);
+  const [waiting] = await Promise.all([blocked.status(ids[0]), blocked.activeCount(), blocked.resume()]);
+  assert.equal(waiting.status, 'WAITING_FOR_APPROVAL');
+  assert.match(waiting.pending_approvals[0], /interactive terminal/);
+  assert.deepEqual(starts, []);
+  for (const id of ids.slice(7)) {
+    const [guidance] = (await blocked.status(id)).pending_approvals;
+    assert.match(guidance, /cancel.*inspect.*new request/i);
+    assert.doesNotMatch(guidance, /restart/i);
+  }
+  const decisions = new Map();
+  const runner = new TaskRunner(config, key, connect, ({ task_id }, signal) => new Promise((resolve) => {
+    assert.ok(!decisions.has(task_id));
+    decisions.set(task_id, { resolve, signal });
+  }));
+  await Promise.all([runner.resume(), runner.status(ids[1]), runner.activeCount()]);
+  assert.deepEqual([...decisions.keys()], ids.slice(0, 5));
+  decisions.get(ids[0]).resolve('approve');
+  decisions.get(ids[1]).resolve('deny');
+  await runner.abort(ids[2]);
+  assert.equal(decisions.get(ids[2]).signal.aborted, true);
+  decisions.get(ids[2]).resolve('approve');
+  decisions.get(ids[3]).resolve('defer');
+  await state(runner, ids[0], 'COMPLETED');
+  await state(runner, ids[1], 'CANCELLED');
+  await state(runner, ids[2], 'CANCELLED');
+  await state(runner, ids[3], 'WAITING_FOR_APPROVAL');
+  await state(runner, ids[4], 'WAITING_FOR_APPROVAL');
+  assert.deepEqual(starts, ['ses_0']);
+  assert.equal(checks, 1);
+  decisions.get(ids[4]).resolve('approve');
+  await state(runner, ids[4], 'COMPLETED');
+  assert.equal((await runner.logs(ids[4], 0)).text, 'saved');
+  const prompts = [];
+  const restarted = new TaskRunner(config, key, connect, async (task) => {
+    prompts.push(task.task_id);
+    return 'approve';
+  });
+  await restarted.resume();
+  assert.equal((await state(restarted, ids[3], 'FAILED')).error.code, 'TEST_OUTCOME_UNKNOWN');
+  assert.deepEqual(prompts, [ids[3]]);
+  assert.deepEqual(starts, ['ses_0', 'ses_4', 'ses_3']);
+  assert.equal(checks, 1);
 });
