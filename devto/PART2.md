@@ -28,6 +28,8 @@ To close that:
 2. The local CLI ships its own pinned `EXPECTED_MCP_TOOLS` in `agent/src/security/toolManifest.ts`, recomputes the SHA-256 locally from the received `tools` payload, and verifies it against both its pinned hash and a **Trust-On-First-Use (TOFU)** fingerprint stored in `~/.localwriteagent/known_relays.json`.
 3. If any tool description, schema, or list item changes, the CLI flags the exact modified/injected tools and drops the connection immediately (`process.exit(1)`).
 
+![npx localwriteagent@1.1.0 verifying relay MCP tool manifest SHA-256 and handling tool calls](https://localwrite-mcp.pages.dev/screenshots/part2-cli-tofu.jpg)
+
 ---
 
 ## 2. Docker Self-Hosting & Isolated OpenCode Tasks (Credit: @hahoanglc97)
@@ -64,6 +66,8 @@ We intentionally avoided splitting connectors across `/mcp` and `/mcp/opencode`.
 - OpenCode is **disabled by default**.
 - When enabled locally (`~/.localwriteagent/config.json` + `LOCALWRITEAGENT_OPENCODE_TOKEN`), the CLI advertises capability headers on the WebSocket handshake and verifies the relay's `opencode_tools` and `opencode_tests` manifests alongside `MCP_TOOLS`.
 - On the relay side (`relay/app.py`), `handle_message` also validates `pending[1] == session_key` so one tunnel can never spoof a `req_id` belonging to another session.
+
+![Claude.ai calling LocalWriteAgent-MCP over the single /mcp endpoint](https://localwrite-mcp.pages.dev/screenshots/part2-claude-mcp.jpg)
 
 ### Direct Mode vs. Docker-Isolated Mode
 Because an autonomous coding agent edits multiple files and runs commands, you can run OpenCode in two ways:
