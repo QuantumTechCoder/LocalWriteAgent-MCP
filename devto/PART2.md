@@ -65,12 +65,13 @@ We intentionally avoided splitting connectors across `/mcp` and `/mcp/opencode`.
 - When enabled locally (`~/.localwriteagent/config.json` + `LOCALWRITEAGENT_OPENCODE_TOKEN`), the CLI advertises capability headers on the WebSocket handshake and verifies the relay's `opencode_tools` and `opencode_tests` manifests alongside `MCP_TOOLS`.
 - On the relay side (`relay/app.py`), `handle_message` also validates `pending[1] == session_key` so one tunnel can never spoof a `req_id` belonging to another session.
 
-### Isolation & Local Approval Rails
-Because an autonomous coding agent edits multiple files and runs commands, PR #2 puts strict boundaries around it:
-- **Interactive terminal permission:** Every OpenCode call triggers a local terminal prompt (`[y]es / [n]o / [a]lways for this workspace this session`, 40s timeout, auto-deny if non-TTY).
-- **Clean `HEAD` checkout:** Instead of mounting your raw working directory (which may contain `.env`, `.ssh`, or untracked secrets), `checkout.ts` reads committed Git objects from `HEAD` into separate `workspace` and `baseline` copies, stripping sensitive paths and symlinks.
-- **Disposable Docker workers:** Tasks and `opencode_run_tests` execute inside digest-pinned (`sha256:...`) Linux containers (`docker-worker.ts`), with credentials/tokens redacted from logs (`redact.ts`).
-- **Local diff review before applying:** OpenCode changes never touch your real checkout automatically. You inspect and apply the staged diff explicitly via:
+### Direct Mode vs. Docker-Isolated Mode
+Because an autonomous coding agent edits multiple files and runs commands, you can run OpenCode in two ways:
+- **Direct mode (default, no Docker or Git required):** When `"dockerTasks"` is `false`, OpenCode edits files directly in your approved local folder using your local OpenCode installation, after you approve each request in the terminal (`[y]es / [n]o / [a]lways`, 40s timeout, auto-deny if non-TTY).
+- **Docker-isolated mode (`"dockerTasks": true`):**
+  - **Clean `HEAD` checkout:** Instead of mounting your raw working directory (which may contain `.env`, `.ssh`, or untracked secrets), `checkout.ts` reads committed Git objects from `HEAD` into separate `workspace` and `baseline` copies, stripping sensitive paths and symlinks.
+  - **Disposable Docker workers:** Tasks and `opencode_run_tests` execute inside digest-pinned (`sha256:...`) Linux containers (`docker-worker.ts`), with credentials/tokens redacted from logs (`redact.ts`).
+  - **Local diff review before applying:** OpenCode changes never touch your real checkout automatically. You inspect and apply the staged diff explicitly via:
 
 ```bash
 node agent/dist/index.js --key YOUR_SESSION_KEY --opencode-review YOUR_SESSION_ID

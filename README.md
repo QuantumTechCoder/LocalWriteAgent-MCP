@@ -12,7 +12,8 @@
 
 <p align="center">
   <a href="#-quickstart">Quickstart</a> •
-  <a href="#-optional-docker-self-hosting--opencode-tasks">Docker &amp; OpenCode</a> •
+  <a href="#self-host-the-relay-docker">Self-Host</a> •
+  <a href="#optional-opencode-integration">OpenCode</a> •
   <a href="#-architecture">How It Works</a> •
   <a href="#-zero-knowledge-security-model">Security Model</a> •
   <a href="#-mcp-tools-reference">Tools Reference</a> •
@@ -124,17 +125,11 @@ Approve this patch? [Y]es once / [A]lways this file / [N]o (default: N):
 
 ---
 
-## 🐳 Optional: Docker Self-Hosting & OpenCode Tasks
+## Self-Host the Relay (Docker)
 
-> **You do not need this section for normal use.** The Quickstart above (`npx localwriteagent@1.0.0`) lets Claude.ai read and edit your local files directly with zero Docker and zero Git setup.
+> **You don't need this for normal use.** The Quickstart above (`npx localwriteagent@1.0.0`) connects straight to the hosted relay with zero Docker and zero Git setup.
 
-Use this section only if you want to:
-1. **Self-host your own relay** with Docker Compose, or
-2. **Delegate heavy tasks to OpenCode** — where Claude.ai acts as the planner and hands off multi-file coding work to a local [OpenCode](https://opencode.ai) agent running inside an **isolated Docker container** on a clean copy of your latest Git commit. Your real folder is never touched until you review and approve the final diff locally.
-
----
-
-### Option A: Self-Host the Relay (Docker Compose)
+If you want to run your own relay server instead of using the hosted Hugging Face one:
 
 1. Start the relay container from the repo root (binds to `127.0.0.1:7860` by default; copy `.env.example` to `.env` to change port/bind):
 
@@ -154,76 +149,52 @@ node agent/dist/index.js --relay wss://your-domain.com --dir "/absolute/path/to/
 
 ---
 
-### Option B: Enable Isolated OpenCode Tasks
+## Optional: OpenCode Integration
 
-**What you need:**
-- **Docker** running Linux containers (Docker Desktop on Windows/Mac, or Docker Engine on Linux)
-- **OpenCode v2.4.5** (`opencode --version`)
-- **A Git repo with at least 1 commit** *(OpenCode copies committed files from `HEAD` into an isolated container so untracked `.env` secrets and `node_modules` stay out. For a brand new folder, run `git init && git commit --allow-empty -m "init"`.)*
+Let Claude.ai delegate multi-file coding tasks to a local [OpenCode](https://opencode.ai) agent (v2.4.5) through the same `/mcp` connector.
 
-#### Step 1: Pull the Docker worker image
-```bash
-docker pull ghcr.io/anomalyco/opencode@sha256:43f16071bfdb76c734c30d9b93d56cbfd6702846f821ac28ada5d2dc386ba15a
-```
-*(Optional, only if you want `opencode_run_tests` to run your test suite inside an offline container:)*
-```bash
-docker pull node:22-bookworm-slim
-docker image inspect node:22-bookworm-slim --format '{{.Id}}'
-```
+You can run OpenCode in **two ways**:
+- **Direct mode (default, no Docker or Git required):** OpenCode edits files directly in your approved folder using your local OpenCode setup/models, after you approve each request in the terminal (`y`/`n`/`a`).
+- **Docker-isolated mode (`"dockerTasks": true`):** Runs OpenCode inside a disposable Linux Docker container on a clean `HEAD` Git snapshot, so nothing touches your real folder until you review and apply the diff locally.
 
-#### Step 2: Enable OpenCode in `~/.localwriteagent/config.json`
-Create or update `~/.localwriteagent/config.json` with your approved Git repo root(s). *(Omit `dockerTest` if you don't need containerized test runs.)*
+### 1. Configure `~/.localwriteagent/config.json`
+
+Add your approved project folder(s) to `~/.localwriteagent/config.json`:
 
 ```json
 {
   "opencode": {
     "enabled": true,
-    "dockerTasks": true,
-    "allowedDirectories": ["/absolute/path/to/your/git-repo"],
-    "dockerTest": {
-      "image": "<PASTE_SHA256_IMAGE_ID_HERE>",
-      "command": ["node", "--test"]
-    }
+    "allowedDirectories": ["/absolute/path/to/your/project"]
   }
 }
 ```
 
-#### Step 3: Set a separate OpenCode token and start the listener
+*(Want Docker isolation instead of direct editing? Pull `ghcr.io/anomalyco/opencode@sha256:43f16071bfdb76c734c30d9b93d56cbfd6702846f821ac28ada5d2dc386ba15a`, set `"dockerTasks": true`, and make sure the directory is a Git repo with at least 1 commit. To also enable `opencode_run_tests`, pull `node:22-bookworm-slim` and add `"dockerTest": { "image": "<sha256-id>", "command": ["node", "--test"] }`.)*
+
+### 2. Set your OpenCode token and start the listener
 
 **Linux / macOS (Bash):**
 ```bash
 export LOCALWRITEAGENT_OPENCODE_TOKEN="$(node -p "require('node:crypto').randomBytes(32).toString('base64url')")"
 echo "Save this OpenCode token: $LOCALWRITEAGENT_OPENCODE_TOKEN"
-node agent/dist/index.js --dir "/absolute/path/to/your/git-repo"
+node agent/dist/index.js --dir "/absolute/path/to/your/project"
 ```
 
 **Windows (PowerShell):**
 ```powershell
 $env:LOCALWRITEAGENT_OPENCODE_TOKEN = node -p "require('node:crypto').randomBytes(32).toString('base64url')"
 Write-Host "Save this OpenCode token: $env:LOCALWRITEAGENT_OPENCODE_TOKEN"
-node agent/dist/index.js --dir "C:\absolute\path\to\your\git-repo"
+node agent/dist/index.js --dir "C:\absolute\path\to\your\project"
 ```
 
-*(Pass `--relay wss://your-domain.com` if using a self-hosted relay, and `--key YOUR_SESSION_KEY` when restarting to keep access to saved OpenCode sessions.)*
+*(Pass `--relay wss://your-domain.com` if using a self-hosted relay, and `--key YOUR_SESSION_KEY` when restarting to resume saved sessions.)*
 
-#### Step 4: Create a session, run a task, and apply the diff
+### 3. Run a task from Claude.ai
 
-1. **Create a session in Claude.ai:**
-   Tell Claude to call `opencode_create_session` using your `session_key`, `opencode_token`, and `working_dir`. Approve the prompt in your terminal (`y` once, `n` deny, or `a` for this workspace this session) and note the returned `session_id`.
-2. **Pick a model in OpenCode (first time per session):**
-   Open a second terminal at the repo root and attach to the session, then run `/connect` and `/models` inside OpenCode (`/exit` when done):
-   ```bash
-   # Linux / macOS / Git Bash
-   node agent/dist/opencode/setup.js "/absolute/path/to/your/git-repo" "YOUR_SESSION_ID" "YOUR_SESSION_KEY"
-   ```
-   ```powershell
-   # Windows PowerShell
-   node .\agent\dist\opencode\setup.js "C:\absolute\path\to\your\git-repo" "YOUR_SESSION_ID" "YOUR_SESSION_KEY"
-   ```
-3. **Delegate work from Claude.ai:**
-   Ask Claude to run `opencode_run_task` with your `session_id`, `provider`, `model`, and task description, then check `opencode_get_status`, `opencode_get_diff`, and (optionally) `opencode_run_tests` + `opencode_get_logs`.
-4. **Review and apply changes locally:**
-   OpenCode only edits its isolated Docker copy. Inspect and apply the patch to your real repo whenever you're ready:
+1. Ask Claude to call `opencode_create_session` with your `session_key`, `opencode_token`, and `working_dir`, then approve the prompt in your terminal (`y` once, `n` deny, or `a` for this workspace this session).
+2. Ask Claude to call `opencode_run_task` with the `session_id`, `provider`, `model`, and task description, then poll `opencode_get_status` and `opencode_get_result`.
+3. **If using Docker-isolated mode:** attach once per new session with `node agent/dist/opencode/setup.js "<working_dir>" "<session_id>" "<session_key>"` to run `/connect` and `/models` in OpenCode, and apply staged diffs locally at the end with:
    ```bash
    node agent/dist/index.js --key YOUR_SESSION_KEY --opencode-review YOUR_SESSION_ID
    ```

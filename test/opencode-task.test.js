@@ -233,3 +233,114 @@ test('restored tasks require separate decisions across reads, cancellation, queu
   assert.deepEqual(starts, ['ses_0', 'ses_4', 'ses_3']);
   assert.equal(checks, 1);
 });
+
+import http from 'node:http';
+import { OpenCodeSessionTools } from '../agent/dist/opencode/session-tools.js';
+
+test('direct local OpenCode tasks run without Docker or Git when dockerTasks is false', async (t) => {
+  const root = await mkdtemp(path.join(os.tmpdir(), 'lwa-direct-oc-'));
+  const workspace = path.join(root, 'plain-folder');
+  const dataDir = path.join(root, 'state');
+  await mkdir(workspace);
+  await mkdir(dataDir);
+  t.after(() => rm(root, { recursive: true, force: true }));
+
+  const password = 'test-direct-password';
+  const sessionId = 'ses_direct123';
+  const messageId = 'msg_direct123';
+  let promptedDir = null;
+  let promptedText = null;
+
+  let capturedMsgId = messageId;
+  const server = http.createServer(async (req, res) => {
+    const url = new URL(req.url, 'http://127.0.0.1');
+    const chunks = [];
+    for await (const chunk of req) chunks.push(chunk);
+    const body = chunks.length ? JSON.parse(Buffer.concat(chunks).toString('utf8')) : null;
+    res.setHeader('Content-Type', 'application/json');
+
+    if (req.method === 'GET' && url.pathname === '/api/agent') {
+      res.end(JSON.stringify({ data: [{ id: 'build', mode: 'primary' }] }));
+    } else if (req.method === 'POST' && url.pathname === '/api/session') {
+      promptedDir = body?.directory ?? workspace;
+      res.end(JSON.stringify({ data: { id: sessionId, location: { directory: workspace } } }));
+    } else if (req.method === 'GET' && url.pathname === '/api/session/active') {
+      res.end(JSON.stringify({ data: {} }));
+    } else if (req.method === 'GET' && url.pathname === `/api/session/${sessionId}`) {
+      res.end(JSON.stringify({ data: { id: sessionId, location: { directory: workspace } } }));
+    } else if (req.method === 'PATCH' && url.pathname === `/api/session/${sessionId}`) {
+      res.writeHead(204).end();
+    } else if (req.method === 'POST' && url.pathname.endsWith('/agent')) {
+      res.writeHead(204).end();
+    } else if (req.method === 'POST' && url.pathname.includes('/prompt')) {
+      promptedText = body?.text ?? '';
+      if (body?.id) capturedMsgId = body.id;
+      res.writeHead(204).end();
+    } else if (req.method === 'GET' && url.pathname.endsWith('/message')) {
+      res.end(JSON.stringify({ data: [
+        { id: 'idle_1', type: 'idle', outcome: 'succeeded' },
+        {
+          id: 'asst_1', type: 'assistant',
+          content: [{ type: 'text', text: '<final_report>{"summary":"direct edit done","acceptance_criteria":[],"warnings":[],"blockers":[],"next_actions":[]}</final_report>' }],
+          tokens: { input: 10, output: 5 },
+        },
+        { id: capturedMsgId, type: 'user' },
+      ] }));
+    } else if (req.method === 'GET' && url.pathname.includes('/event')) {
+      res.writeHead(200, { 'Content-Type': 'text/event-stream' });
+      res.write(`data: ${JSON.stringify({ type: 'server.connected', data: {} })}\n\n`);
+      setTimeout(() => {
+        res.write(`data: ${JSON.stringify({ type: 'session.idle', data: { sessionID: sessionId } })}\n\n`);
+      }, 30);
+    } else {
+      res.end(JSON.stringify({ data: {} }));
+    }
+  });
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  t.after(() => new Promise((resolve) => server.close(resolve)));
+
+  const port = server.address().port;
+  const config = validateOpenCodeConfig({
+    enabled: true,
+    dockerTasks: false,
+    allowedDirectories: [workspace],
+    dataDir,
+  });
+  const fakeManager = {
+    ownedConnection: async () => ({
+      url: `http://127.0.0.1:${port}`,
+      password,
+      projectConfigDisabled: true,
+    }),
+  };
+  const token = 'a'.repeat(43);
+  const tools = new OpenCodeSessionTools(config, fakeManager, 'TESTKEY123', token);
+  const approve = async () => true;
+
+  const created = await tools.handle('opencode_create_session', {
+    opencode_token: token,
+    working_dir: workspace,
+  }, approve);
+  assert.notEqual(created.isError, true, created.content[0].text);
+  const { session_id } = JSON.parse(created.content[0].text);
+  assert.equal(session_id, sessionId);
+
+  const submitted = await tools.handle('opencode_run_task', {
+    opencode_token: token,
+    session_id,
+    description: 'Edit file directly without Docker',
+  }, approve);
+  assert.notEqual(submitted.isError, true, submitted.content[0].text);
+  const { task_id } = JSON.parse(submitted.content[0].text);
+
+  for (let i = 0; i < 100; i++) {
+    const st = await tools.handle('opencode_get_status', { opencode_token: token, task_id }, approve);
+    const parsed = JSON.parse(st.content[0].text);
+    if (parsed.status === 'COMPLETED' || parsed.status === 'FAILED') break;
+    await delay(20);
+  }
+  const finalStatus = JSON.parse((await tools.handle('opencode_get_status', { opencode_token: token, task_id }, approve)).content[0].text);
+  assert.equal(finalStatus.status, 'COMPLETED', JSON.stringify(finalStatus));
+  assert.match(promptedText, /Work only in /);
+  assert.ok(promptedDir);
+});
