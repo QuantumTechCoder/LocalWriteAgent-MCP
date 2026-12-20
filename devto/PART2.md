@@ -71,7 +71,9 @@ We intentionally avoided splitting connectors across `/mcp` and `/mcp/opencode`.
 
 ### Direct Mode vs. Docker-Isolated Mode
 Because an autonomous coding agent edits multiple files and runs commands, you can run OpenCode in two ways:
-- **Direct mode (default, no Docker or Git required):** When `"dockerTasks"` is `false`, OpenCode edits files directly in your approved local folder using your local OpenCode installation, after you approve each request in the terminal (`[y]es / [n]o / [a]lways`, 40s timeout, auto-deny if non-TTY).
+- **Direct mode (default, no Docker or Git required):** When `"dockerTasks"` is `false`, OpenCode edits files directly in your approved local folder using your local OpenCode installation, after you approve each request in the terminal (`[y]es / [n]o / [a]lways`, 40s timeout, auto-deny if non-TTY), alongside Claude.ai's connector approval prompt:
+
+![Claude.ai requesting permission to run opencode_health via LocalWriteAgent-MCP](https://localwrite-mcp.pages.dev/screenshots/part2-opencode-claude-approval.jpg)
 - **Docker-isolated mode (`"dockerTasks": true`):**
   - **Clean `HEAD` checkout:** Instead of mounting your raw working directory (which may contain `.env`, `.ssh`, or untracked secrets), `checkout.ts` reads committed Git objects from `HEAD` into separate `workspace` and `baseline` copies, stripping sensitive paths and symlinks.
   - **Disposable Docker workers:** Tasks and `opencode_run_tests` execute inside digest-pinned (`sha256:...`) Linux containers (`docker-worker.ts`), with credentials/tokens redacted from logs (`redact.ts`).
