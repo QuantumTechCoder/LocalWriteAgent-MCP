@@ -80,7 +80,7 @@ export class OpenCodeSessionTools {
     // Keep the workspace identifiable even when the listener starts inside it.
     const { HOME, PWD, OLDPWD, INIT_CWD, ...env } = process.env;
     const scope = JSON.stringify(redactOpenCode(task.directory, env));
-    const question = `Allow OpenCode to ${operation} for ${task.task_id} in ${scope}? This may start Docker and run checks. [y/N] `;
+    const question = `Allow OpenCode to ${operation} for ${task.task_id} in ${scope}? This may start Docker and run checks. [y]es / [n]o / [a]lways for this workspace this session: `;
     const id = randomUUID();
     const cancel = () => promptQueue.cancel(id);
     signal.addEventListener('abort', cancel, { once: true });
@@ -197,7 +197,10 @@ export class OpenCodeSessionTools {
       };
       return openCodeJson({
         session_id: record.sessionId, working_dir: record.workingDir, agent: record.agent,
-        model: record.model, tasks: [], usage, context: null,
+        model: usage.provider && usage.model
+          ? { provider: usage.provider, model: usage.model }
+          : record.model,
+        tasks: [], usage, context: null,
       });
     } catch (error) {
       if (error instanceof DirectoryNotAllowed || error instanceof TaskProblem) return openCodeError(error.code, error.message);

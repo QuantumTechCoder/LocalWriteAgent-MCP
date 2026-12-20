@@ -12,12 +12,19 @@ import type { OpenCodeServerManager } from './opencode/server-manager.js';
 import { openCodeDiscovery, openCodeError, openCodeHealth } from './opencode/tools.js';
 import type { OpenCodeSessionTools } from './opencode/session-tools.js';
 
-async function approveOpenCode(name: string, scope: string, id: string | number, effect = 'This may start OpenCode or run work.'): Promise<boolean> {
+async function approveOpenCode(name: string, scope: string, id: string | number, effect = 'This may start OpenCode or run work.',
+  alwaysApproved: Set<string>): Promise<boolean> {
+  if (alwaysApproved.has(scope)) return true;
   if (!process.stdin.isTTY || !process.stdout.isTTY) return false;
   const timeout = setTimeout(() => promptQueue.cancel(id), 40_000);
   try {
-    const question = `Allow ${name} in ${JSON.stringify(scope)}? ${effect} [y/N] `;
-    return /^(y|yes)$/i.test(await promptQueue.ask(question, id));
+    const question = `Allow ${name} in ${JSON.stringify(scope)}? ${effect} [y]es / [n]o / [a]lways for this workspace this session: `;
+    const answer = (await promptQueue.ask(question, id)).toLowerCase();
+    if (answer === 'a' || answer === 'always') {
+      alwaysApproved.add(scope);
+      return true;
+    }
+    return answer === 'y' || answer === 'yes';
   } catch {
     return false;
   } finally {
@@ -28,6 +35,7 @@ async function approveOpenCode(name: string, scope: string, id: string | number,
 export class RpcHandler {
   private sandbox: SandboxManager;
   private permissions: PermissionEngine;
+  private readonly alwaysApprovedOpenCodeWorkspaces = new Set<string>();
 
   constructor(sandbox: SandboxManager, permissions: PermissionEngine, private readonly openCode?: OpenCodeServerManager,
     private readonly openCodeSessions?: OpenCodeSessionTools) {
@@ -48,7 +56,8 @@ export class RpcHandler {
     const args = (request.params?.arguments || {}) as Record<string, unknown>;
     const reqId = request.id;
 
-    const approve = (directory: string, effect?: string) => approveOpenCode(toolName, directory, reqId, effect);
+    const approve = (directory: string, effect?: string) => approveOpenCode(
+      toolName, directory, reqId, effect, this.alwaysApprovedOpenCodeWorkspaces);
 
     try {
       switch (toolName) {
