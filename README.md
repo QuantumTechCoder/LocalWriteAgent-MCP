@@ -151,7 +151,7 @@ For file access, use the session key printed by the listener. Stop it before res
 
 ### Enable OpenCode locally
 
-Use OpenCode 2.4.5 and a local Linux container engine (a non-root user with a Unix socket, or Docker Desktop with Linux containers on Windows). Use a Git project with at least one commit. The worker starts from committed content and excludes links, sensitive paths and project OpenCode configuration.
+Use OpenCode 2.4.5 and a local Linux container engine (a non-root user with a Unix socket, or Docker Desktop with Linux containers on Windows). Use a Git project with at least one commit. Commit any files or changes you want OpenCode to see **before creating the session**. The worker starts from the latest committed content and excludes links, sensitive paths and project OpenCode configuration. OpenCode edits an isolated copy, so review and apply its diff locally when the task is done.
 
 ```sh
 docker pull ghcr.io/anomalyco/opencode@sha256:43f16071bfdb76c734c30d9b93d56cbfd6702846f821ac28ada5d2dc386ba15a
@@ -180,8 +180,10 @@ Generate a separate token with `node -p "require('node:crypto').randomBytes(32).
 ### Delegate and review work
 
 1. Ask Claude to call `opencode_create_session` with `session_key`, `opencode_token` and the approved absolute `working_dir`. Save the returned `session_id`. Use these credentials for subsequent session and task calls.
+   To set the model when creating a session, also pass `provider` and `model` using IDs returned by `opencode_list_models`. If omitted, the session is created without a model; you can choose one in OpenCode with `/connect` and `/models`.
 2. Review each execution prompt in the local terminal. Only an explicit yes permits execution. A denial, missing terminal or timeout leaves the request unapproved.
 3. Open a second interactive terminal at the root of this built checkout. Use the same account, home, Docker context and configuration as the listener. Replace the example path with the approved absolute `working_dir`, `YOUR_SESSION_ID` with the returned `session_id`, and `YOUR_EXISTING_SESSION_KEY` with the listener key. Keep the key private. Command history may retain it.
+   This command attaches to the OpenCode session Claude just created. You can then configure any provider/model available to OpenCode with `/connect` and `/models`. If no model was passed to `opencode_create_session`, the session starts with OpenCode's default model, which may be a free model.
 
 Linux Bash
 
@@ -202,6 +204,8 @@ node agent/dist/opencode/setup.js 'C:/projects/My Project' 'YOUR_SESSION_ID' 'YO
 ```
 
 In OpenCode, type `/connect`, press Enter and choose the provider. Enter credentials only in OpenCode. Use `/models` to select an enabled model. Note its provider and model IDs for the task. Use `/exit` to leave. Rerun the same command to resume the active session.
+
+For LocalWriteAgent OpenCode confirmation prompts, enter `y` to approve once, `n` (or press Enter) to deny, or `a` to approve later OpenCode requests for that workspace until the listener exits. This choice is temporary and resets when the listener restarts.
 
 If setup fails, check `opencode --version` for 2.4.5 or set `opencode.binaryPath` to the absolute executable path. Check Docker, the active session and the project path against `allowedDirectories`. Use a terminal without pipes or redirection. If Git Bash lacks a TTY, prefix the command with `winpty` or use PowerShell.
 
