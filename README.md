@@ -30,7 +30,7 @@
 
 **LocalWriteAgent** solves this cleanly. It connects Claude.ai directly to your local codebase using Anthropic's official **Remote Model Context Protocol (MCP)** over Streamable HTTP.
 
-- **No installation needed**: Runs instantly with `npx localwriteagent@1.1.0` (version-pinned against supply-chain drift).
+- **No installation needed**: Runs instantly with `npx localwriteagent@1.1.1` (version-pinned against supply-chain drift).
 - **Zero-knowledge cloud relay**: Ephemeral in-memory routing. Your code, diffs, file contents, and directory structures are never recorded or stored on any server.
 - **Safe diff review by default**: Claude cannot silently overwrite your code. Every proposed file creation or patch prompts with a color-coded unified diff in your terminal.
 - **Protected deletes**: File deletions can never be auto-approved—they strictly require human confirmation.
@@ -56,7 +56,7 @@
                  │ Encrypted WebSocket (Bearer Auth)
                  ▼
 ┌─────────────────────────────────────────────────────────┐
-│            npx localwriteagent@1.1.0 (Local)             │
+│            npx localwriteagent@1.1.1 (Local)             │
 │   Terminal Diff Review • Canonical Sandbox • Auto-Heart │
 └────────────────┬────────────────────────────────────────┘
                  │
@@ -85,7 +85,7 @@ You do not need to host or configure any backend infrastructure. The relay is gl
 Open your terminal in any repository or directory you want Claude to interact with, then run:
 
 ```bash
-npx localwriteagent@1.1.0
+npx localwriteagent@1.1.1
 ```
 
 Your terminal will generate a cryptographically secure 10-character session key:
@@ -127,7 +127,7 @@ Approve this patch? [Y]es once / [A]lways this file / [N]o (default: N):
 
 ## Self-Host the Relay (Docker)
 
-> **You don't need this for normal use.** The Quickstart above (`npx localwriteagent@1.1.0`) connects straight to the hosted relay with zero Docker and zero Git setup.
+> **You don't need this for normal use.** The Quickstart above (`npx localwriteagent@1.1.1`) connects straight to the hosted relay with zero Docker and zero Git setup.
 
 If you want to run your own relay server instead of using the hosted Hugging Face one:
 
@@ -151,7 +151,7 @@ node agent/dist/index.js --relay wss://your-domain.com --dir "/absolute/path/to/
 
 ## Optional: OpenCode Integration
 
-Let Claude.ai delegate multi-file coding tasks to a local [OpenCode](https://opencode.ai) agent (v2.4.5) through the same `/mcp` connector.
+Let Claude.ai delegate multi-file coding tasks to a local [OpenCode](https://opencode.ai) agent (`npm install -g @opencode/cli@2.4.5`) through the same `/mcp` connector.
 
 You can run OpenCode in **two ways**:
 - **Direct mode (default, no Docker or Git required):** OpenCode edits files directly in your approved folder using your local OpenCode setup/models, after you approve each request in the terminal (`y`/`n`/`a`).
@@ -254,16 +254,16 @@ Options:
 
 ```bash
 # Default Safe Mode (Interactive diff review for all edits):
-npx localwriteagent@1.1.0
+npx localwriteagent@1.1.1
 
 # Target a specific project directory:
-npx localwriteagent@1.1.0 --dir /path/to/my-project
+npx localwriteagent@1.1.1 --dir /path/to/my-project
 
 # Unrestricted Mode (auto-approves CWD writes/patches, deletes still confirm):
-npx localwriteagent@1.1.0 --yes
+npx localwriteagent@1.1.1 --yes
 
 # Reuse a custom session key:
-npx localwriteagent@1.1.0 --key K7M9P2X4NQ
+npx localwriteagent@1.1.1 --key K7M9P2X4NQ
 ```
 
 ---
