@@ -10,7 +10,6 @@ interface QueueItem {
 class PromptQueue {
   private queue: QueueItem[] = [];
   private currentItem: QueueItem | null = null;
-  private currentRl: readline.Interface | null = null;
   private mockResponse: string | null = null;
 
   public setMockResponse(response: string | null): void {
@@ -20,19 +19,13 @@ class PromptQueue {
   public async ask(question: string, requestId?: string | number): Promise<string> {
     return new Promise<string>((resolve, reject) => {
       let aborted = false;
+      let input: readline.Interface | undefined;
 
       const item: QueueItem = {
         id: requestId,
         abort: () => {
           aborted = true;
-          if (this.currentRl) {
-            try {
-              this.currentRl.close();
-            } catch {
-              // ignore
-            }
-            this.currentRl = null;
-          }
+          input?.close();
           console.log(chalk.red(`\n⛔ Prompt cancelled due to relay request timeout / cancellation.`));
           reject(new Error('REQUEST_CANCELLED'));
         },
@@ -42,16 +35,19 @@ class PromptQueue {
             input: process.stdin,
             output: process.stdout,
           });
-          this.currentRl = rl;
+          input = rl;
 
           return new Promise<void>((taskDone) => {
+            rl.once('close', () => {
+              input = undefined;
+              reject(new Error('REQUEST_CANCELLED'));
+              taskDone();
+            });
             rl.question(question, (answer) => {
-              rl.close();
-              this.currentRl = null;
               if (!aborted) {
                 resolve(answer.trim());
               }
-              taskDone();
+              rl.close();
             });
           });
         },

@@ -40,6 +40,7 @@
   },
   "homepage": "https://github.com/QuantumTechCoder/LocalWriteAgent-MCP#readme",
   "dependencies": {
+    "@opencode/client": "2.4.5",
     "chalk": "^5.4.1",
     "commander": "^13.1.0",
     "ws": "^8.18.0"

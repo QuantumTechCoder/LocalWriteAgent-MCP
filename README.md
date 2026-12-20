@@ -12,7 +12,8 @@
 
 <p align="center">
   <a href="#-quickstart">Quickstart</a> •
-  <a href="#-how-it-works">How It Works</a> •
+  <a href="#docker-self-hosting-and-optional-opencode-tasks">Docker &amp; OpenCode</a> •
+  <a href="#-architecture">How It Works</a> •
   <a href="#-zero-knowledge-security-model">Security Model</a> •
   <a href="#-mcp-tools-reference">Tools Reference</a> •
   <a href="#-cli-options">CLI Options</a>
@@ -26,7 +27,7 @@
 
 [Claude.ai](https://claude.ai) is one of the world's most capable coding models, but it is constrained to the web browser. Developers are often forced to manually copy-paste generated code artifacts or risk running arbitrary shell execution bridges.
 
-**LocalWriteAgent** solves this cleanly. It connects Claude.ai directly to your local codebase using Anthropic's official **Remote Model Context Protocol (MCP)** over Streamable HTTP. 
+**LocalWriteAgent** solves this cleanly. It connects Claude.ai directly to your local codebase using Anthropic's official **Remote Model Context Protocol (MCP)** over Streamable HTTP.
 
 - **No installation needed**: Runs instantly with `npx localwriteagent@1.0.0` (version-pinned against supply-chain drift).
 - **Zero-knowledge cloud relay**: Ephemeral in-memory routing. Your code, diffs, file contents, and directory structures are never recorded or stored on any server.
@@ -123,6 +124,103 @@ Approve this patch? [Y]es once / [A]lways this file / [N]o (default: N):
 
 ---
 
+## Docker self-hosting and optional OpenCode tasks
+
+The hosted Quickstart above is enough for file tools. For OpenCode, use a relay and listener built from the same revision with OpenCode support. Check for `opencode_health` in `tools/list` before relying on a hosted relay or published CLI. Both groups use one connector.
+
+### Self-host the relay
+
+On a server with Docker Compose, run these commands from this repository. The default binding is loopback. To change it, copy `.env.example` to `.env` and adjust the address or port.
+
+```sh
+docker compose up -d --build --wait
+curl -fsS http://127.0.0.1:7860/health
+```
+
+Forward HTTPS and WebSocket upgrades from your domain to that address with a reverse proxy or Cloudflare Tunnel. Check `https://mcp.example.com/health` and add **one** Claude.ai connector at `https://mcp.example.com/mcp`. Replace the example hostname throughout.
+
+On the developer machine, install Git and Node.js 22, then build from this checkout. Use an absolute project path.
+
+```sh
+npm ci
+npm run build:agent
+node agent/dist/index.js --relay wss://mcp.example.com --dir "/absolute/path/to/project"
+```
+
+For file access, use the session key printed by the listener. Stop it before restarting with the optional settings below.
+
+### Enable OpenCode locally
+
+Use OpenCode 2.4.5 and a local Linux container engine (a non-root user with a Unix socket, or Docker Desktop with Linux containers on Windows). Use a Git project with at least one commit. Commit any files or changes you want OpenCode to see **before creating the session**. The worker starts from the latest committed content and excludes links, sensitive paths and project OpenCode configuration. OpenCode edits an isolated copy, so review and apply its diff locally when the task is done.
+
+```sh
+docker pull ghcr.io/anomalyco/opencode@sha256:43f16071bfdb76c734c30d9b93d56cbfd6702846f821ac28ada5d2dc386ba15a
+docker pull node:22-bookworm-slim
+docker image inspect node:22-bookworm-slim --format '{{.Id}}'
+```
+
+Merge the following into `~/.localwriteagent/config.json`. Replace the path with the approved repository root (for example, `C:/projects/demo` on Windows). Replace the entire image placeholder with the printed `sha256:` ID. Omit `dockerTest` if you do not want local checks. This example assumes a project with dependency-free Node tests.
+
+```json
+{
+  "opencode": {
+    "enabled": true,
+    "dockerTasks": true,
+    "allowedDirectories": ["/absolute/path/to/project"],
+    "dockerTest": {
+      "image": "<LOCAL_NODE_IMAGE_ID>",
+      "command": ["node", "--test"]
+    }
+  }
+}
+```
+
+Generate a separate token with `node -p "require('node:crypto').randomBytes(32).toString('base64url')"`. Save it privately and set `LOCALWRITEAGENT_OPENCODE_TOKEN` in the listener environment. Restart the listener with the command above. To resume a session, reuse the token and add `--key YOUR_EXISTING_SESSION_KEY`.
+
+### Delegate and review work
+
+1. Ask Claude to call `opencode_create_session` with `session_key`, `opencode_token` and the approved absolute `working_dir`. Save the returned `session_id`. Use these credentials for subsequent session and task calls.
+   To set the model when creating a session, also pass `provider` and `model` using IDs returned by `opencode_list_models`. If omitted, the session is created without a model; you can choose one in OpenCode with `/connect` and `/models`.
+2. Review each execution prompt in the local terminal. Only an explicit yes permits execution. A denial, missing terminal or timeout leaves the request unapproved.
+3. Open a second interactive terminal at the root of this built checkout. Use the same account, home, Docker context and configuration as the listener. Replace the example path with the approved absolute `working_dir`, `YOUR_SESSION_ID` with the returned `session_id`, and `YOUR_EXISTING_SESSION_KEY` with the listener key. Keep the key private. Command history may retain it.
+   This command attaches to the OpenCode session Claude just created. You can then configure any provider/model available to OpenCode with `/connect` and `/models`. If no model was passed to `opencode_create_session`, the session starts with OpenCode's default model, which may be a free model.
+
+Linux Bash
+
+```bash
+node agent/dist/opencode/setup.js '/absolute/path/My Project' 'YOUR_SESSION_ID' 'YOUR_EXISTING_SESSION_KEY'
+```
+
+Windows PowerShell
+
+```powershell
+node .\agent\dist\opencode\setup.js 'C:\projects\My Project' 'YOUR_SESSION_ID' 'YOUR_EXISTING_SESSION_KEY'
+```
+
+Windows Git Bash
+
+```bash
+node agent/dist/opencode/setup.js 'C:/projects/My Project' 'YOUR_SESSION_ID' 'YOUR_EXISTING_SESSION_KEY'
+```
+
+In OpenCode, type `/connect`, press Enter and choose the provider. Enter credentials only in OpenCode. Use `/models` to select an enabled model. Note its provider and model IDs for the task. Use `/exit` to leave. Rerun the same command to resume the active session.
+
+For LocalWriteAgent OpenCode confirmation prompts, enter `y` to approve once, `n` (or press Enter) to deny, or `a` to approve later OpenCode requests for that workspace until the listener exits. This choice is temporary and resets when the listener restarts.
+
+If setup fails, check `opencode --version` for 2.4.5 or set `opencode.binaryPath` to the absolute executable path. Check Docker, the active session and the project path against `allowedDirectories`. Use a terminal without pipes or redirection. If Git Bash lacks a TTY, prefix the command with `winpty` or use PowerShell.
+
+4. Ask Claude to call `opencode_run_task` with the session ID, provider, model and description. Poll `opencode_get_status` using the returned `task_id`, then request `opencode_get_result` and `opencode_get_diff`.
+5. To check the staged changes, call `opencode_run_tests` with the session ID. Read the exit code and `opencode_get_logs` using the **new test task ID**. The configured command runs in a disposable offline copy without a model turn.
+6. Run the command below locally. Inspect the patch and choose **Y** to apply or **N** to keep the original checkout unchanged. Approving a task never approves its diff.
+
+```sh
+node agent/dist/index.js --key YOUR_EXISTING_SESSION_KEY --opencode-review YOUR_SESSION_ID
+```
+
+The relay forwards requests and results in memory. The listener retains isolated workspaces, diffs and task results locally for review and recovery. Model providers can receive task context. Keep provider credentials in OpenCode and out of chat.
+
+---
+
 ## 🔒 Zero-Knowledge Security Model
 
 LocalWriteAgent is built from the ground up under a strict **Zero-Knowledge** guarantee:
@@ -192,4 +290,4 @@ npx localwriteagent@1.0.0 --key K7M9P2X4NQ
 
 ## 📄 License
 
-Distributed under the **MIT License**. See [LICENSE](LICENSE) for details.
+Distributed under the **MIT License**. See [MIT License](https://opensource.org/licenses/MIT) for details.
