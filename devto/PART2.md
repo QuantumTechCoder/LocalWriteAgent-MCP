@@ -1,8 +1,11 @@
 ---
 title: "LocalWriteAgent-MCP Part 2: Anti-Tool-Poisoning, Docker Self-Hosting, and Isolated OpenCode Tasks"
 published: false
+cover_image: https://localwrite-mcp.pages.dev/screenshots/part2-cover.jpg
 tags: mcp, claude, opensource, docker
 ---
+
+![LocalWriteAgent-MCP Part 2 Cover](https://localwrite-mcp.pages.dev/screenshots/part2-cover.jpg)
 
 In [Part 1](https://dev.to/necoz/i-built-a-zero-knowledge-mcp-bridge-to-let-claudeai-edit-my-local-codebase-safely-580b), I shared **LocalWriteAgent-MCP** — a zero-knowledge bridge that lets `claude.ai` inspect and patch your local codebase over Remote MCP with interactive terminal diff review.
 
@@ -37,6 +40,26 @@ On `claude.ai` in the browser, Claude executes one MCP tool call per round-trip.
 With opt-in OpenCode support, Claude.ai can stay in the driver's seat as the planner/reviewer while delegating background execution to a local **OpenCode** worker (`opencode_create_session`, `opencode_run_task`, `opencode_get_status`, `opencode_get_diff`, `opencode_run_tests`) — all without adding a second MCP connector.
 
 ### Keeping Everything on a Single `/mcp` Endpoint
+
+```text
+claude.ai (Single Connector: POST /mcp)
+   │
+   ▼
+Relay (FastAPI + WebSocket Hub)
+   │  Verifies session_key + capability headers + pending[req_id] ownership
+   ▼
+LocalWriteAgent CLI
+   ├─► relay/tools_manifest ──► SHA-256 + TOFU check (~/.localwriteagent/known_relays.json)
+   ├─► File tools (list_tree, read_file, write_file, patch_file, delete_file)
+   └─► Optional OpenCode tools (opt-in, separate token, [y/n/a] prompt)
+         │
+         ▼
+       Clean Git HEAD snapshot ──► Disposable Docker Container (sha256-pinned)
+                                      │
+                                      ▼
+                               Local --opencode-review diff before applying
+```
+
 We intentionally avoided splitting connectors across `/mcp` and `/mcp/opencode`. Everything stays on **one `/mcp` endpoint**:
 - OpenCode is **disabled by default**.
 - When enabled locally (`~/.localwriteagent/config.json` + `LOCALWRITEAGENT_OPENCODE_TOKEN`), the CLI advertises capability headers on the WebSocket handshake and verifies the relay's `opencode_tools` and `opencode_tests` manifests alongside `MCP_TOOLS`.
