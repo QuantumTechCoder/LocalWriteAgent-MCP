@@ -66,9 +66,10 @@ export class OpenCodeServerManager {
   }
 
   async detectInstall(): Promise<string | null> {
+    const useShell = process.platform === 'win32' && this.binaryArgs.length === 0;
     try {
       const { stdout } = await exec(this.binary, [...this.binaryArgs, '--version'], {
-        timeout: 3_000, windowsHide: true, env: this.processEnv(),
+        timeout: 3_000, windowsHide: true, env: this.processEnv(), shell: useShell,
       });
       return stdout.trim().match(/^(?:opencode\s+)?v?(\d+\.\d+\.\d+(?:[-+][\w.+-]+)?)$/)?.[1] ?? null;
     } catch {
@@ -195,8 +196,9 @@ export class OpenCodeServerManager {
       XDG_CONFIG_HOME: path.join(home, 'config'), XDG_DATA_HOME: path.join(home, 'data'),
       XDG_STATE_HOME: path.join(home, 'state'), XDG_CACHE_HOME: path.join(home, 'cache'),
     });
+    const useShell = process.platform === 'win32' && this.binaryArgs.length === 0;
     const child = spawn(this.binary, [...this.binaryArgs, 'serve', '--hostname', '127.0.0.1', '--port', String(this.config.port ?? 0)], {
-      cwd: home, env, stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true,
+      cwd: home, env, stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true, shell: useShell,
     });
     this.child = child;
     child.stderr.resume();
