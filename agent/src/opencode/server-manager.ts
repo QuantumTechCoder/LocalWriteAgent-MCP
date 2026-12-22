@@ -37,6 +37,7 @@ export class OpenCodeServerManager {
   private readonly passwordPath: string;
   private readonly lockPath: string;
   private child?: ChildProcess;
+  private ownedPid?: number;
   private pending?: ReturnType<OpenCodeServerManager['resolveEndpoint']>;
   private stopping = false;
 
@@ -219,7 +220,8 @@ export class OpenCodeServerManager {
         if (url && child.pid) {
           const endpoint = { url, password, owned: true } as const;
           const info = await this.probe(endpoint);
-          if (info?.pid === child.pid) {
+          if (info && (useShell ? this.isAlive(info.pid) : info.pid === child.pid)) {
+            this.ownedPid = info.pid;
             const record: OwnedRecord = {
               url, owned: true, ...info, startedAt: new Date().toISOString(), projectConfigDisabled: true,
             };
@@ -256,6 +258,13 @@ export class OpenCodeServerManager {
       const exit = once(child, 'exit', { signal: AbortSignal.timeout(3_000) });
       child.kill();
       await exit.catch(() => {});
+    }
+    if (this.ownedPid && this.ownedPid !== child?.pid && this.isAlive(this.ownedPid)) {
+      try {
+        process.kill(this.ownedPid);
+      } catch {
+        // ignore if already exited
+      }
     }
     // Retain the record; reuse or replacement checks liveness and authenticated identity.
   }
