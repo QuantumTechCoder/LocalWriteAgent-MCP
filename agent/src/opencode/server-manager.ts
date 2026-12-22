@@ -1,7 +1,8 @@
 import { execFile, spawn, type ChildProcess } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import { once } from 'node:events';
-import { mkdir, open, readFile, rename, unlink, writeFile } from 'node:fs/promises';
+import { copyFile, mkdir, open, readFile, rename, stat, unlink, writeFile } from 'node:fs/promises';
+import os from 'node:os';
 import path from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { promisify } from 'node:util';
@@ -187,9 +188,37 @@ export class OpenCodeServerManager {
     return env;
   }
 
+  private async syncUserOpenCodeFiles(home: string): Promise<void> {
+    const userHome = os.homedir();
+    const srcData = path.join(process.env.XDG_DATA_HOME || path.join(userHome, '.local', 'share'), 'opencode');
+    const srcConfig = path.join(process.env.XDG_CONFIG_HOME || path.join(userHome, '.config'), 'opencode');
+    const srcCache = path.join(process.env.XDG_CACHE_HOME || path.join(userHome, '.cache'), 'opencode');
+    const copies: Array<[string, string, number?]> = [
+      [path.join(srcData, 'auth.json'), path.join(home, 'data', 'opencode', 'auth.json'), 0o600],
+      [path.join(srcConfig, 'opencode.json'), path.join(home, 'config', 'opencode', 'opencode.json')],
+      [path.join(srcConfig, 'opencode.jsonc'), path.join(home, 'config', 'opencode', 'opencode.jsonc')],
+      [path.join(srcCache, 'models.json'), path.join(home, 'cache', 'opencode', 'models.json')],
+    ];
+    for (const [src, dest, mode] of copies) {
+      try {
+        const srcStat = await stat(src);
+        const destStat = await stat(dest).catch(() => null);
+        if (destStat && destStat.mtimeMs >= srcStat.mtimeMs) continue;
+        await mkdir(path.dirname(dest), { recursive: true, mode: 0o700 });
+        await copyFile(src, dest);
+        if (mode !== undefined) {
+          await writeFile(dest, await readFile(dest), { mode });
+        }
+      } catch {
+        // Missing or unreadable optional user files are ignored.
+      }
+    }
+  }
+
   private async start(): Promise<OwnedServer | null> {
     const home = path.join(this.config.dataDir, 'server-home');
     await mkdir(home, { recursive: true, mode: 0o700 });
+    await this.syncUserOpenCodeFiles(home);
     const env = this.processEnv();
     const password = randomBytes(32).toString('base64url');
     Object.assign(env, {

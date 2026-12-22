@@ -17,7 +17,7 @@ export const App: React.FC = () => {
   const [copied, setCopied] = useState(false);
 
   const copyCommand = () => {
-    navigator.clipboard.writeText('npx localwriteagent@1.1.2');
+    navigator.clipboard.writeText('npx localwriteagent@1.1.3');
     setCopied(true);
     setTimeout(() => setCopied(false), 2000);
   };
@@ -84,7 +84,7 @@ export const App: React.FC = () => {
           <div className="mt-8 flex flex-col sm:flex-row items-center justify-center gap-3">
             <div className="flex items-center bg-gray-950 border border-gray-800 rounded-lg px-4 py-2.5 font-mono text-sm text-gray-300 w-full sm:w-auto shadow-lg">
               <span className="text-gray-500 mr-2">$</span>
-              <span>npx localwriteagent@1.1.2</span>
+              <span>npx localwriteagent@1.1.3</span>
               <button
                 onClick={copyCommand}
                 className="ml-4 text-gray-400 hover:text-white transition-colors"

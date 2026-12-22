@@ -10,7 +10,7 @@ export async function openCodeHealth(manager?: OpenCodeServerManager, activeTask
   if (!manager) return openCodeError('OPENCODE_DISABLED', 'OpenCode is disabled on the local CLI.');
   try {
     const health = await manager.health();
-    return openCodeJson({ ...health, active_tasks: activeTasks ? await activeTasks() : 0 });
+    return openCodeJson({ ...health, working_dir: process.cwd(), active_tasks: activeTasks ? await activeTasks() : 0 });
   } catch {
     return openCodeError('OPENCODE_UNAVAILABLE', 'Unable to check the local OpenCode server.', true);
   }

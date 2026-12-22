@@ -64,10 +64,18 @@ export class OpenCodeV2Backend implements OpenCodeBackend, TaskBackend {
   async listModels() {
     try {
       const options = { signal: AbortSignal.timeout(8_000) };
-      const [available, selected] = await Promise.all([
+      let [available, selected] = await Promise.all([
         this.client.model.list({ types: ['chat'] }, options),
         this.client.model.default(undefined, options),
       ]);
+      // OpenCode v2 loads providers asynchronously on first location query after boot.
+      if (available.data.length === 0) {
+        await delay(1500, undefined, options);
+        [available, selected] = await Promise.all([
+          this.client.model.list({ types: ['chat'] }, options),
+          this.client.model.default(undefined, options),
+        ]);
+      }
       const modelInfo = ({ providerID, id }: { providerID: string; id: string }) => ({ provider: providerID, model: id });
       return {
         default: selected.data ? modelInfo(selected.data) : null,
