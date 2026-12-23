@@ -31,7 +31,7 @@ test('OpenCode config defaults to disabled and validates an opt-in config', asyn
 test('health distinguishes a missing binary and an unreachable server', async (t) => {
   const dir = await workspace(t);
   const manager = new OpenCodeServerManager(validateOpenCodeConfig({
-    enabled: true, allowedDirectories: [dir], autoStart: false, binaryPath: path.join(dir, 'missing'),
+    enabled: true, allowedDirectories: [dir], dataDir: dir, autoStart: false, binaryPath: path.join(dir, 'missing'),
   }));
   const health = await manager.health();
   assert.equal(health.installed, false);

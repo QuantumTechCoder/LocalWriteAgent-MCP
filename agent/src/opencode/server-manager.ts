@@ -71,7 +71,7 @@ export class OpenCodeServerManager {
     const useShell = process.platform === 'win32' && this.binaryArgs.length === 0;
     try {
       const { stdout } = await exec(this.binary, [...this.binaryArgs, '--version'], {
-        timeout: 3_000, windowsHide: true, env: this.processEnv(), shell: useShell,
+        timeout: 15_000, windowsHide: true, env: this.processEnv(), shell: useShell,
       });
       return stdout.trim().match(/^(?:opencode\s+)?v?(\d+\.\d+\.\d+(?:[-+][\w.+-]+)?)$/)?.[1] ?? null;
     } catch {

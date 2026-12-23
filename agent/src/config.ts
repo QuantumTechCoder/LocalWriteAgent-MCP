@@ -6,7 +6,7 @@ export function parseCliArgs(): CliOptions {
   program
     .name('localwriteagent')
     .description('Local CLI listener for LocalWriteAgent-MCP with strict sandboxing and interactive diff review')
-    .version('1.1.3')
+    .version('1.1.4')
     .option('-d, --dir <path>', 'Base working directory to allow local file access', process.cwd())
     .option('-y, --yes', 'Auto-approve file writes and patches inside CWD without confirmation prompt (unrestricted mode)', false)
     .option('--unrestricted', 'Alias for --yes', false)

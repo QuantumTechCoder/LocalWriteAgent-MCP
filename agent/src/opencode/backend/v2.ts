@@ -69,7 +69,7 @@ export class OpenCodeV2Backend implements OpenCodeBackend, TaskBackend {
         this.client.model.default(undefined, options),
       ]);
       // OpenCode v2 loads providers asynchronously on first location query after boot.
-      if (available.data.length === 0) {
+      for (let attempt = 0; attempt < 2 && available.data.length === 0; attempt++) {
         await delay(1500, undefined, options);
         [available, selected] = await Promise.all([
           this.client.model.list({ types: ['chat'] }, options),
