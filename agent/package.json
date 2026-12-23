@@ -1,6 +1,6 @@
 {
   "name": "localwriteagent",
-  "version": "1.1.4",
+  "version": "2.1.0",
   "description": "Secure, zero-knowledge local filesystem agent for Claude.ai via Remote MCP",
   "type": "module",
   "main": "dist/index.js",

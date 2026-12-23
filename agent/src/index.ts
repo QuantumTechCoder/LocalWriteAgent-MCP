@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 
+import { createInterface } from 'node:readline/promises';
 import chalk from 'chalk';
 import { parseCliArgs } from './config.js';
 import { generateSessionKey, isValidSessionKey } from './keygen.js';
@@ -32,6 +33,40 @@ function printBanner(sessionKey: string, dir: string, autoApprove: boolean, rela
   console.log(chalk.cyan(`║ `) + chalk.dim('1. Add your Remote MCP URL to Claude: https://<relay>/mcp        ') + chalk.cyan(`║`));
   console.log(chalk.cyan(`║ `) + chalk.yellow(`2. Tell Claude: "Use session key ${sessionKey}"                      `) + chalk.cyan(`║`));
   console.log(chalk.cyan(`╚${line}╝\n`));
+}
+
+async function resolveExistingOpenCodeServer(openCode: OpenCodeServerManager): Promise<void> {
+  if (!process.stdin.isTTY || !process.stdout.isTTY) return;
+  const existing = await openCode.detectExistingServer();
+  if (!existing) return;
+
+  const rl = createInterface({ input: process.stdin, output: process.stdout });
+  try {
+    console.log(chalk.yellow('\nIt was detected that an opencode server (opencode serve) is already running in your system, should LocalWriteAgent-MCP:'));
+    console.log(chalk.white('1. Kill the existing server and open a new one'));
+    console.log(chalk.white('2. You give the opencode token of currently running opencode server to LocalWriteAgent-MCP.'));
+    let choice = '';
+    while (choice !== '1' && choice !== '2') {
+      choice = (await rl.question(chalk.cyan('Choose: '))).trim();
+    }
+    if (choice === '1') {
+      await openCode.killExistingServer(existing);
+      console.log(chalk.green('Killed existing OpenCode server. Starting a new LocalWriteAgent-owned server...'));
+      await openCode.health();
+      return;
+    }
+    const targetUrl = existing.url ?? ((await rl.question(chalk.cyan('OpenCode server URL [http://127.0.0.1:4096]: '))).trim() || 'http://127.0.0.1:4096');
+    while (true) {
+      const token = (await rl.question(chalk.cyan('Please enter the opencode token of the currently running opencode server: '))).trim();
+      if (token && await openCode.useExternalServer(targetUrl, token)) {
+        console.log(chalk.green(`Connected to existing OpenCode server at ${targetUrl}.`));
+        return;
+      }
+      console.log(chalk.red('Invalid OpenCode token or server unreachable. Please try again.'));
+    }
+  } finally {
+    rl.close();
+  }
 }
 
 async function main(): Promise<void> {
@@ -77,6 +112,7 @@ async function main(): Promise<void> {
     const config = loadOpenCodeConfig();
     if (config.enabled) {
       openCode = new OpenCodeServerManager(config);
+      await resolveExistingOpenCodeServer(openCode);
       openCodeSessions = new OpenCodeSessionTools(config, openCode, sessionKey);
     }
   } catch (error) {

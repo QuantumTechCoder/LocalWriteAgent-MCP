@@ -30,7 +30,7 @@
 
 **LocalWriteAgent** solves this cleanly. It connects Claude.ai directly to your local codebase using Anthropic's official **Remote Model Context Protocol (MCP)** over Streamable HTTP.
 
-- **No installation needed**: Runs instantly with `npx localwriteagent@1.1.4` (version-pinned against supply-chain drift).
+- **No installation needed**: Runs instantly with `npx localwriteagent@2.1.0` (version-pinned against supply-chain drift).
 - **Zero-knowledge cloud relay**: Ephemeral in-memory routing. Your code, diffs, file contents, and directory structures are never recorded or stored on any server.
 - **Safe diff review by default**: Claude cannot silently overwrite your code. Every proposed file creation or patch prompts with a color-coded unified diff in your terminal.
 - **Protected deletes**: File deletions can never be auto-approved—they strictly require human confirmation.
@@ -56,7 +56,7 @@
                  │ Encrypted WebSocket (Bearer Auth)
                  ▼
 ┌─────────────────────────────────────────────────────────┐
-│            npx localwriteagent@1.1.4 (Local)             │
+│            npx localwriteagent@2.1.0 (Local)             │
 │   Terminal Diff Review • Canonical Sandbox • Auto-Heart │
 └────────────────┬────────────────────────────────────────┘
                  │
@@ -85,7 +85,7 @@ You do not need to host or configure any backend infrastructure. The relay is gl
 Open your terminal in any repository or directory you want Claude to interact with, then run:
 
 ```bash
-npx localwriteagent@1.1.4
+npx localwriteagent@2.1.0
 ```
 
 Your terminal will generate a cryptographically secure 10-character session key:
@@ -127,7 +127,7 @@ Approve this patch? [Y]es once / [A]lways this file / [N]o (default: N):
 
 ## Self-Host the Relay (Docker)
 
-> **You don't need this for normal use.** The Quickstart above (`npx localwriteagent@1.1.4`) connects straight to the hosted relay with zero Docker and zero Git setup.
+> **You don't need this for normal use.** The Quickstart above (`npx localwriteagent@2.1.0`) connects straight to the hosted relay with zero Docker and zero Git setup.
 
 If you want to run your own relay server instead of using the hosted Hugging Face one:
 
@@ -254,16 +254,16 @@ Options:
 
 ```bash
 # Default Safe Mode (Interactive diff review for all edits):
-npx localwriteagent@1.1.4
+npx localwriteagent@2.1.0
 
 # Target a specific project directory:
-npx localwriteagent@1.1.4 --dir /path/to/my-project
+npx localwriteagent@2.1.0 --dir /path/to/my-project
 
 # Unrestricted Mode (auto-approves CWD writes/patches, deletes still confirm):
-npx localwriteagent@1.1.4 --yes
+npx localwriteagent@2.1.0 --yes
 
 # Reuse a custom session key:
-npx localwriteagent@1.1.4 --key K7M9P2X4NQ
+npx localwriteagent@2.1.0 --key K7M9P2X4NQ
 ```
 
 ---

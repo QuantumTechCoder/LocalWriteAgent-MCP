@@ -39,6 +39,7 @@ export class OpenCodeServerManager {
   private readonly lockPath: string;
   private child?: ChildProcess;
   private ownedPid?: number;
+  private externalOverride?: { url: string; password: string };
   private pending?: ReturnType<OpenCodeServerManager['resolveEndpoint']>;
   private stopping = false;
 
@@ -80,7 +81,13 @@ export class OpenCodeServerManager {
   }
 
   async ownedConnection(): Promise<{ url: string; password: string; projectConfigDisabled: boolean } | null> {
-    if (!this.config.enabled || this.config.serverUrl) return null;
+    if (!this.config.enabled) return null;
+    if (this.externalOverride) {
+      const info = await this.probe({ ...this.externalOverride, owned: false });
+      if (!info || info.version !== '2.4.5') return null;
+      return { url: this.externalOverride.url, password: this.externalOverride.password, projectConfigDisabled: true };
+    }
+    if (this.config.serverUrl) return null;
     const server = await this.ensure(await this.detectInstall());
     const endpoint = server?.endpoint;
     if (!server || !endpoint?.owned || !endpoint.password || server.info.version !== '2.4.5') return null;
@@ -88,6 +95,98 @@ export class OpenCodeServerManager {
       url: endpoint.url, password: endpoint.password,
       projectConfigDisabled: (endpoint as OwnedServer).projectConfigDisabled === true,
     };
+  }
+
+  private async isListening(url: string): Promise<boolean> {
+    try {
+      const response = await fetch(`${url}/api/info`, { redirect: 'error', signal: AbortSignal.timeout(1_200) });
+      return response.status === 200 || response.status === 401;
+    } catch {
+      return false;
+    }
+  }
+
+  private async readServicePort(): Promise<number | null> {
+    try {
+      const servicePath = path.join(process.env.XDG_CONFIG_HOME || path.join(os.homedir(), '.config'), 'opencode', 'service.json');
+      const parsed = JSON.parse(await readFile(servicePath, 'utf8')) as { port?: unknown };
+      return typeof parsed.port === 'number' && Number.isSafeInteger(parsed.port) ? parsed.port : null;
+    } catch {
+      return null;
+    }
+  }
+
+  private async findRunningOpenCodePids(): Promise<number[]> {
+    try {
+      if (process.platform === 'win32') {
+        const { stdout } = await exec('powershell', [
+          '-NoProfile', '-Command',
+          'Get-CimInstance Win32_Process -Filter "Name like \'opencode%\'" | Select-Object ProcessId,CommandLine | ConvertTo-Json -Compress',
+        ], { timeout: 4_000, windowsHide: true });
+        const trimmed = stdout.trim();
+        if (!trimmed) return [];
+        const raw = JSON.parse(trimmed) as { ProcessId?: number; CommandLine?: string } | Array<{ ProcessId?: number; CommandLine?: string }>;
+        const list = Array.isArray(raw) ? raw : [raw];
+        return list
+          .filter((p) => typeof p.ProcessId === 'number' && p.ProcessId > 0 && p.ProcessId !== process.pid &&
+            (!p.CommandLine || /\b(serve|service)\b/i.test(p.CommandLine)))
+          .map((p) => p.ProcessId as number);
+      }
+      const { stdout } = await exec('ps', ['-eo', 'pid=,args='], { timeout: 3_000 });
+      return stdout.split('\n')
+        .map((line) => line.trim().match(/^(\d+)\s+(.*)$/))
+        .filter((m): m is RegExpMatchArray => Boolean(m && m[2] && /\bopencode\b.*\b(serve|service)\b/i.test(m[2])))
+        .map((m) => Number(m[1]))
+        .filter((pid) => Number.isSafeInteger(pid) && pid > 0 && pid !== process.pid);
+    } catch {
+      return [];
+    }
+  }
+
+  async detectExistingServer(): Promise<{ url: string | null; pids: number[] } | null> {
+    if (!this.config.enabled) return null;
+    const pids = new Set<number>(await this.findRunningOpenCodePids());
+    const owned = await this.readOwned().catch(() => null);
+    if (owned && this.isAlive(owned.pid)) pids.add(owned.pid);
+
+    const candidates: string[] = [];
+    if (this.config.serverUrl) candidates.push(this.config.serverUrl);
+    if (owned?.url) candidates.push(owned.url);
+    const servicePort = await this.readServicePort();
+    if (servicePort) candidates.push(`http://127.0.0.1:${servicePort}`);
+    candidates.push('http://127.0.0.1:4096');
+
+    let detectedUrl: string | null = null;
+    for (const candidate of [...new Set(candidates)]) {
+      if (await this.isListening(candidate)) {
+        detectedUrl = candidate;
+        break;
+      }
+    }
+    if (pids.size === 0 && !detectedUrl) return null;
+    return { url: detectedUrl, pids: [...pids] };
+  }
+
+  async killExistingServer(existing: { pids: number[] }): Promise<void> {
+    for (const pid of existing.pids) {
+      if (!this.isAlive(pid)) continue;
+      if (process.platform === 'win32') {
+        await exec('taskkill', ['/PID', String(pid), '/T', '/F'], { timeout: 4_000, windowsHide: true }).catch(() => {});
+      } else {
+        try { process.kill(pid, 'SIGTERM'); } catch { /* ignore */ }
+      }
+    }
+    await unlink(this.recordPath).catch(() => {});
+    await unlink(this.passwordPath).catch(() => {});
+    await delay(300);
+  }
+
+  async useExternalServer(url: string, password: string): Promise<boolean> {
+    const normalized = loopbackUrl(url.trim().replace(/\/+$/, ''));
+    const info = await this.probe({ url: normalized, password, owned: false });
+    if (!info) return false;
+    this.externalOverride = { url: normalized, password };
+    return true;
   }
 
   private ensure(version: string | null) {
@@ -134,6 +233,11 @@ export class OpenCodeServerManager {
   }
 
   private async resolveEndpoint(version: string | null) {
+    if (this.externalOverride) {
+      const endpoint = { url: this.externalOverride.url, password: this.externalOverride.password, owned: false };
+      const info = await this.probe(endpoint);
+      return info ? { endpoint, info } : null;
+    }
     if (this.config.serverUrl) {
       const endpoint = { url: this.config.serverUrl, password: this.externalPassword, owned: false };
       const info = await this.probe(endpoint);
