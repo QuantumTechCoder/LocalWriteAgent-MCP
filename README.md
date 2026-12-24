@@ -30,7 +30,7 @@
 
 **LocalWriteAgent** solves this cleanly. It connects Claude.ai directly to your local codebase using Anthropic's official **Remote Model Context Protocol (MCP)** over Streamable HTTP.
 
-- **No installation needed**: Runs instantly with `npx localwriteagent@2.1.0` (version-pinned against supply-chain drift).
+- **No installation needed**: Runs instantly with `npx localwriteagent@2.1.1` (version-pinned against supply-chain drift).
 - **Zero-knowledge cloud relay**: Ephemeral in-memory routing. Your code, diffs, file contents, and directory structures are never recorded or stored on any server.
 - **Safe diff review by default**: Claude cannot silently overwrite your code. Every proposed file creation or patch prompts with a color-coded unified diff in your terminal.
 - **Protected deletes**: File deletions can never be auto-approved—they strictly require human confirmation.
@@ -56,7 +56,7 @@
                  │ Encrypted WebSocket (Bearer Auth)
                  ▼
 ┌─────────────────────────────────────────────────────────┐
-│            npx localwriteagent@2.1.0 (Local)             │
+│            npx localwriteagent@2.1.1 (Local)             │
 │   Terminal Diff Review • Canonical Sandbox • Auto-Heart │
 └────────────────┬────────────────────────────────────────┘
                  │
@@ -85,7 +85,7 @@ You do not need to host or configure any backend infrastructure. The relay is gl
 Open your terminal in any repository or directory you want Claude to interact with, then run:
 
 ```bash
-npx localwriteagent@2.1.0
+npx localwriteagent@2.1.1
 ```
 
 Your terminal will generate a cryptographically secure 10-character session key:
@@ -127,7 +127,7 @@ Approve this patch? [Y]es once / [A]lways this file / [N]o (default: N):
 
 ## Self-Host the Relay (Docker)
 
-> **You don't need this for normal use.** The Quickstart above (`npx localwriteagent@2.1.0`) connects straight to the hosted relay with zero Docker and zero Git setup.
+> **You don't need this for normal use.** The Quickstart above (`npx localwriteagent@2.1.1`) connects straight to the hosted relay with zero Docker and zero Git setup.
 
 If you want to run your own relay server instead of using the hosted Hugging Face one:
 
@@ -144,7 +144,7 @@ curl -fsS http://127.0.0.1:7860/health
 ```bash
 npm ci
 npm run build:agent
-npx localwriteagent@2.1.0 --relay wss://your-domain.com --dir "/absolute/path/to/project"
+npx localwriteagent@2.1.1 --relay wss://your-domain.com --dir "/absolute/path/to/project"
 ```
 
 ---
@@ -190,14 +190,14 @@ Every OpenCode session/task tool requires a separate `LOCALWRITEAGENT_OPENCODE_T
 ```bash
 export LOCALWRITEAGENT_OPENCODE_TOKEN="$(node -p "require('node:crypto').randomBytes(32).toString('base64url')")"
 echo "Save this OpenCode token: $LOCALWRITEAGENT_OPENCODE_TOKEN"
-npx localwriteagent@2.1.0 --dir "/absolute/path/to/your/project"
+npx localwriteagent@2.1.1 --dir "/absolute/path/to/your/project"
 ```
 
 **Windows (PowerShell):**
 ```powershell
 $env:LOCALWRITEAGENT_OPENCODE_TOKEN = node -p "require('node:crypto').randomBytes(32).toString('base64url')"
 Write-Host "Save this OpenCode token: $env:LOCALWRITEAGENT_OPENCODE_TOKEN"
-npx localwriteagent@2.1.0 --dir "C:\absolute\path\to\your\project"
+npx localwriteagent@2.1.1 --dir "C:\absolute\path\to\your\project"
 ```
 
 If an `opencode serve` process is already running on your machine, LocalWriteAgent will ask whether to:
@@ -217,9 +217,9 @@ Call opencode_health and opencode_list_models, create an OpenCode session in the
 
 - `opencode_health` automatically reports your local `working_dir` so Claude knows where to create the session.
 - Approve each OpenCode tool call in your terminal (`y` once, `n` deny, or `a` for this workspace this session).
-- **If using Docker-isolated mode:** attach once per new session using the OpenCode setup helper inside `localwriteagent@2.1.0` to run `/connect` and `/models`, and apply staged diffs locally at the end with:
+- **If using Docker-isolated mode:** attach once per new session using the OpenCode setup helper inside `localwriteagent@2.1.1` to run `/connect` and `/models`, and apply staged diffs locally at the end with:
   ```bash
-  npx localwriteagent@2.1.0 --key YOUR_SESSION_KEY --opencode-review YOUR_SESSION_ID
+  npx localwriteagent@2.1.1 --key YOUR_SESSION_KEY --opencode-review YOUR_SESSION_ID
   ```
 
 ---
@@ -277,16 +277,16 @@ Options:
 
 ```bash
 # Default Safe Mode (Interactive diff review for all edits):
-npx localwriteagent@2.1.0
+npx localwriteagent@2.1.1
 
 # Target a specific project directory:
-npx localwriteagent@2.1.0 --dir /path/to/my-project
+npx localwriteagent@2.1.1 --dir /path/to/my-project
 
 # Unrestricted Mode (auto-approves CWD writes/patches, deletes still confirm):
-npx localwriteagent@2.1.0 --yes
+npx localwriteagent@2.1.1 --yes
 
 # Reuse a custom session key:
-npx localwriteagent@2.1.0 --key K7M9P2X4NQ
+npx localwriteagent@2.1.1 --key K7M9P2X4NQ
 ```
 
 ---

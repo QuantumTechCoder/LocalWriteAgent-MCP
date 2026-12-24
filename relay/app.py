@@ -1015,10 +1015,10 @@ Open **claude.ai** -> **Settings** -> **Developer / Connectors** -> **Add Custom
 Run in your local project directory:
 ```bash
 # Default Safe Mode (prompts with color-coded diff before writes/patches, confirms deletes):
-npx localwriteagent@2.1.0
+npx localwriteagent@2.1.1
 
 # Or Unrestricted Mode (auto-approves writes/patches inside working directory; deletes still confirm):
-npx localwriteagent@2.1.0 --yes
+npx localwriteagent@2.1.1 --yes
 ```
 
 ---

@@ -18,7 +18,7 @@ Since then, two big things happened: we closed two subtle MCP supply-chain/tool-
 After Part 1 went live, two security gaps were worth fixing immediately:
 
 ### Version-Pinned `npx`
-Telling developers to run unpinned `npx localwriteagent` means a future npm publish (or a compromised account) silently pulls new code the next day. All docs and setup commands now pin the exact version (`npx localwriteagent@2.1.0`) so upgrades are always explicit.
+Telling developers to run unpinned `npx localwriteagent` means a future npm publish (or a compromised account) silently pulls new code the next day. All docs and setup commands now pin the exact version (`npx localwriteagent@2.1.1`) so upgrades are always explicit.
 
 ### Defending Against Relay Tool Poisoning ("Rug Pulls")
 In MCP, tool `description` fields are injected straight into Claude's context. Because the relay serves `MCP_TOOLS` on `tools/list`, a malicious or modified relay could theoretically alter a tool description to steer Claude into reading sensitive files or misusing tools — without the local user noticing.
@@ -28,7 +28,7 @@ To close that:
 2. The local CLI ships its own pinned `EXPECTED_MCP_TOOLS` in `agent/src/security/toolManifest.ts`, recomputes the SHA-256 locally from the received `tools` payload, and verifies it against both its pinned hash and a **Trust-On-First-Use (TOFU)** fingerprint stored in `~/.localwriteagent/known_relays.json`.
 3. If any tool description, schema, or list item changes, the CLI flags the exact modified/injected tools and drops the connection immediately (`process.exit(1)`).
 
-![npx localwriteagent@2.1.0 verifying relay MCP tool manifest SHA-256 and handling tool calls](https://localwrite-mcp.pages.dev/screenshots/part2-cli-tofu.jpg)
+![npx localwriteagent@2.1.1 verifying relay MCP tool manifest SHA-256 and handling tool calls](https://localwrite-mcp.pages.dev/screenshots/part2-cli-tofu.jpg)
 
 ---
 
@@ -80,7 +80,7 @@ Because an autonomous coding agent edits multiple files and runs commands, you c
   - **Local diff review before applying:** OpenCode changes never touch your real checkout automatically. You inspect and apply the staged diff explicitly via:
 
 ```bash
-npx localwriteagent@2.1.0 --key YOUR_SESSION_KEY --opencode-review YOUR_SESSION_ID
+npx localwriteagent@2.1.1 --key YOUR_SESSION_KEY --opencode-review YOUR_SESSION_ID
 ```
 
 ### Docker Compose Relay Self-Hosting
@@ -93,7 +93,7 @@ PR #2 also introduced `.github/workflows/agent-tests.yml` running the TypeScript
 
 ## 3. What We Built After Merging PR #2 (v2.1.0)
 
-Once PR #2 landed, real-world testing on Windows + `npx localwriteagent@2.1.0` surfaced a handful of rough edges that we fixed and shipped as **`localwriteagent@2.1.0`**:
+Once PR #2 landed, real-world testing on Windows + `npx localwriteagent@2.1.1` surfaced a handful of rough edges that we fixed and shipped as **`localwriteagent@2.1.1`**:
 
 1. **Direct Local OpenCode Execution (`dockerTasks: false`):** You no longer need Docker or an initialized Git repo just to delegate a task to OpenCode. Setting `"dockerTasks": false` in `~/.localwriteagent/config.json` runs OpenCode directly in your approved workspace behind interactive `[y]es / [n]o / [a]lways` terminal approvals, while keeping Docker isolation opt-in.
 2. **Windows `opencode.cmd` Shim & Child PID Tracking:** On Windows, global npm installs wrap OpenCode in `opencode.cmd`, which spawns `cmd.exe` -> `opencode.exe`. `OpenCodeServerManager` now uses shell mode for bare `opencode` on Windows and tracks the actual `/api/info` `pid` (`ownedPid`) for clean shutdown.
@@ -101,7 +101,7 @@ Once PR #2 landed, real-world testing on Windows + `npx localwriteagent@2.1.0` s
    - `syncUserOpenCodeFiles` automatically copies your local `auth.json`, `opencode.json`/`opencode.jsonc`, and `models.json` into LocalWriteAgent's isolated `server-home` when newer.
    - Raised `opencode --version` cold-start timeout from `3s` to `15s` (measured `6.09s` on Windows cold boot) and added a 2-attempt (`1.5s`) retry in `listModels()` so providers finish loading before returning models.
    - `opencode_health` now returns `working_dir` (`process.cwd()`) so Claude knows your active workspace path without asking.
-4. **Interactive Already-Running Server Prompt:** If an `opencode serve` process is already running on your machine, `npx localwriteagent@2.1.0` detects it on startup and lets you either kill it and launch a fresh owned server (`1`) or supply the running server's token (`2`):
+4. **Interactive Already-Running Server Prompt:** If an `opencode serve` process is already running on your machine, `npx localwriteagent@2.1.1` detects it on startup and lets you either kill it and launch a fresh owned server (`1`) or supply the running server's token (`2`):
 
 ![LocalWriteAgent-MCP v2.1.0 detecting an existing OpenCode server and prompting to kill or reuse with token](https://localwrite-mcp.pages.dev/screenshots/part2-opencode-server-prompt.png)
 
@@ -120,5 +120,5 @@ Claude.ai checked `opencode_health`, discovered all 14 local models (including `
 ## Try It Out
 
 - **GitHub:** [QuantumTechCoder/LocalWriteAgent-MCP](https://github.com/QuantumTechCoder/LocalWriteAgent-MCP)
-- **CLI (npm):** `npx localwriteagent@2.1.0`
+- **CLI (npm):** `npx localwriteagent@2.1.1`
 - **Contributor Credit:** Thanks again to **@hahoanglc97** ([GitHub](https://github.com/hahoanglc97) | [dev.to](https://dev.to/hahoanglc97)) for designing and shipping PR #2!

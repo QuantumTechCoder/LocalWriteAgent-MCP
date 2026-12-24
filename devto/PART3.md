@@ -4,7 +4,7 @@ published: false
 tags: showdev, discuss, mcp, security
 ---
 
-In [Part 1](https://dev.to/necoz/i-built-a-zero-knowledge-mcp-bridge-to-let-claudeai-edit-my-local-codebase-safely-580b) and [Part 2](https://dev.to/necoz/localwriteagent-mcp-part-2-anti-tool-poisoning-docker-self-hosting-and-isolated-opencode-tasks-4co1), we built **LocalWriteAgent-MCP** (`npx localwriteagent@2.1.0`) and shipped TOFU tool-manifest verification, Docker Compose self-hosting, and isolated OpenCode tasks.
+In [Part 1](https://dev.to/necoz/i-built-a-zero-knowledge-mcp-bridge-to-let-claudeai-edit-my-local-codebase-safely-580b) and [Part 2](https://dev.to/necoz/localwriteagent-mcp-part-2-anti-tool-poisoning-docker-self-hosting-and-isolated-opencode-tasks-4co1), we built **LocalWriteAgent-MCP** (`npx localwriteagent@2.1.1`) and shipped TOFU tool-manifest verification, Docker Compose self-hosting, and isolated OpenCode tasks.
 
 Right after Part 2 went live, two sharp edge cases were pointed out in the architecture:
 
@@ -23,7 +23,7 @@ Previously, verifying `relay/tools_manifest` over the WebSocket caught accidenta
 
 ## 2. Base Drift Detection Before `--opencode-review`
 
-In Docker-isolated mode, `prepareCheckout` snapshots `HEAD` into separate `baseline/` and `workspace/` directories. If you continued editing locally or committed new work while an OpenCode task ran in the background, `git apply` during `npx localwriteagent@2.1.0 --key <SESSION_KEY> --opencode-review <SESSION_ID>` could apply against a moved base.
+In Docker-isolated mode, `prepareCheckout` snapshots `HEAD` into separate `baseline/` and `workspace/` directories. If you continued editing locally or committed new work while an OpenCode task ran in the background, `git apply` during `npx localwriteagent@2.1.1 --key <SESSION_KEY> --opencode-review <SESSION_ID>` could apply against a moved base.
 
 **What we changed (`agent/src/opencode/review.ts`):**
 - Added `verifyBaseUnchanged(checkout, patchPath)`, which runs **both before prompting `[Y]es / [N]o` and inside the review lock right before `git apply`**:
@@ -35,4 +35,4 @@ In Docker-isolated mode, `prepareCheckout` snapshots `HEAD` into separate `basel
 ## Try It Out
 
 - **GitHub:** [QuantumTechCoder/LocalWriteAgent-MCP](https://github.com/QuantumTechCoder/LocalWriteAgent-MCP)
-- **CLI (npm):** `npx localwriteagent@2.1.0`
+- **CLI (npm):** `npx localwriteagent@2.1.1`
