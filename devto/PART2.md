@@ -91,6 +91,32 @@ PR #2 also introduced `.github/workflows/agent-tests.yml` running the TypeScript
 
 ---
 
+## 3. What We Built After Merging PR #2 (v2.1.0)
+
+Once PR #2 landed, real-world testing on Windows + `npx localwriteagent@2.1.0` surfaced a handful of rough edges that we fixed and shipped as **`localwriteagent@2.1.0`**:
+
+1. **Direct Local OpenCode Execution (`dockerTasks: false`):** You no longer need Docker or an initialized Git repo just to delegate a task to OpenCode. Setting `"dockerTasks": false` in `~/.localwriteagent/config.json` runs OpenCode directly in your approved workspace behind interactive `[y]es / [n]o / [a]lways` terminal approvals, while keeping Docker isolation opt-in.
+2. **Windows `opencode.cmd` Shim & Child PID Tracking:** On Windows, global npm installs wrap OpenCode in `opencode.cmd`, which spawns `cmd.exe` -> `opencode.exe`. `OpenCodeServerManager` now uses shell mode for bare `opencode` on Windows and tracks the actual `/api/info` `pid` (`ownedPid`) for clean shutdown.
+3. **Automatic Auth/Config Sync & Cold-Start Resilience:**
+   - `syncUserOpenCodeFiles` automatically copies your local `auth.json`, `opencode.json`/`opencode.jsonc`, and `models.json` into LocalWriteAgent's isolated `server-home` when newer.
+   - Raised `opencode --version` cold-start timeout from `3s` to `15s` (measured `6.09s` on Windows cold boot) and added a 2-attempt (`1.5s`) retry in `listModels()` so providers finish loading before returning models.
+   - `opencode_health` now returns `working_dir` (`process.cwd()`) so Claude knows your active workspace path without asking.
+4. **Interactive Already-Running Server Prompt:** If an `opencode serve` process is already running on your machine, `npx localwriteagent@2.1.0` detects it on startup and lets you either kill it and launch a fresh owned server (`1`) or supply the running server's token (`2`):
+
+![LocalWriteAgent-MCP v2.1.0 detecting an existing OpenCode server and prompting to kill or reuse with token](https://localwrite-mcp.pages.dev/screenshots/part2-opencode-server-prompt.png)
+
+![LocalWriteAgent-MCP v2.1.0 connected to the relay with verified tool manifest](https://localwrite-mcp.pages.dev/screenshots/part2-opencode-listener-210.jpg)
+
+### End-to-End Result in Claude.ai
+
+Claude.ai checked `opencode_health`, discovered all 14 local models (including `opencode/deepseek-v4.1-flash-free` and `opencode/big-pickle`), created a session in the reported `working_dir`, ran the OpenCode task in 34 seconds at zero API cost, and verified the generated `index.html`:
+
+![Claude.ai completing an OpenCode task via LocalWriteAgent-MCP v2.1.0](https://localwrite-mcp.pages.dev/screenshots/part2-opencode-claude-result.jpg)
+
+![Rendered index.html built by OpenCode via Claude.ai](https://localwrite-mcp.pages.dev/screenshots/part2-opencode-rendered.jpg)
+
+---
+
 ## Try It Out
 
 - **GitHub:** [QuantumTechCoder/LocalWriteAgent-MCP](https://github.com/QuantumTechCoder/LocalWriteAgent-MCP)

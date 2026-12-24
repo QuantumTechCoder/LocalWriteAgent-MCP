@@ -151,20 +151,30 @@ node agent/dist/index.js --relay wss://your-domain.com --dir "/absolute/path/to/
 
 ## Optional: OpenCode Integration
 
-Let Claude.ai delegate multi-file coding tasks to a local [OpenCode](https://opencode.ai) agent (`npm install -g @opencode/cli@2.4.5`) through the same `/mcp` connector.
+Let Claude.ai delegate multi-file coding tasks to a local [OpenCode](https://opencode.ai) agent through the same `/mcp` connector.
 
 You can run OpenCode in **two ways**:
-- **Direct mode (default, no Docker or Git required):** OpenCode edits files directly in your approved folder using your local OpenCode setup/models, after you approve each request in the terminal (`y`/`n`/`a`).
+- **Direct mode (default, no Docker or Git required):** OpenCode edits files directly in your approved folder using your local OpenCode providers/models, after you approve each request in the terminal (`y`/`n`/`a`).
 - **Docker-isolated mode (`"dockerTasks": true`):** Runs OpenCode inside a disposable Linux Docker container on a clean `HEAD` Git snapshot, so nothing touches your real folder until you review and apply the diff locally.
 
-### 1. Configure `~/.localwriteagent/config.json`
+### 1. Install OpenCode v2.4.5
 
-Add your approved project folder(s) to `~/.localwriteagent/config.json`:
+```bash
+npm install -g @opencode/cli@2.4.5
+opencode --version   # should print opencode v2.4.5
+```
+
+*(Make sure you have at least one provider configured in OpenCode via `opencode auth` — LocalWriteAgent automatically syncs your `auth.json`, `opencode.json`/`opencode.jsonc`, and `models.json` into its isolated server home.)*
+
+### 2. Configure `~/.localwriteagent/config.json`
+
+Create `~/.localwriteagent/config.json` (`C:\Users\<YOU>\.localwriteagent\config.json` on Windows) and list the project folder(s) OpenCode is allowed to access:
 
 ```json
 {
   "opencode": {
     "enabled": true,
+    "dockerTasks": false,
     "allowedDirectories": ["/absolute/path/to/your/project"]
   }
 }
@@ -172,32 +182,45 @@ Add your approved project folder(s) to `~/.localwriteagent/config.json`:
 
 *(Want Docker isolation instead of direct editing? Pull `ghcr.io/anomalyco/opencode@sha256:43f16071bfdb76c734c30d9b93d56cbfd6702846f821ac28ada5d2dc386ba15a`, set `"dockerTasks": true`, and make sure the directory is a Git repo with at least 1 commit. To also enable `opencode_run_tests`, pull `node:22-bookworm-slim` and add `"dockerTest": { "image": "<sha256-id>", "command": ["node", "--test"] }`.)*
 
-### 2. Set your OpenCode token and start the listener
+### 3. Set your OpenCode token (43–128 chars) and start the listener
+
+Every OpenCode session/task tool requires a separate `LOCALWRITEAGENT_OPENCODE_TOKEN` environment variable (**43 to 128 characters**, `[A-Za-z0-9_-]`) so Claude cannot use OpenCode unless you explicitly hand it the token for that terminal session.
 
 **Linux / macOS (Bash):**
 ```bash
 export LOCALWRITEAGENT_OPENCODE_TOKEN="$(node -p "require('node:crypto').randomBytes(32).toString('base64url')")"
 echo "Save this OpenCode token: $LOCALWRITEAGENT_OPENCODE_TOKEN"
-node agent/dist/index.js --dir "/absolute/path/to/your/project"
+npx localwriteagent@2.1.0 --dir "/absolute/path/to/your/project"
 ```
 
 **Windows (PowerShell):**
 ```powershell
 $env:LOCALWRITEAGENT_OPENCODE_TOKEN = node -p "require('node:crypto').randomBytes(32).toString('base64url')"
 Write-Host "Save this OpenCode token: $env:LOCALWRITEAGENT_OPENCODE_TOKEN"
-node agent/dist/index.js --dir "C:\absolute\path\to\your\project"
+npx localwriteagent@2.1.0 --dir "C:\absolute\path\to\your\project"
 ```
+
+If an `opencode serve` process is already running on your machine, LocalWriteAgent will ask whether to:
+1. Kill the existing server and start a fresh LocalWriteAgent-owned server, or
+2. Connect to the already-running server using its OpenCode server password/token.
 
 *(Pass `--relay wss://your-domain.com` if using a self-hosted relay, and `--key YOUR_SESSION_KEY` when restarting to resume saved sessions.)*
 
-### 3. Run a task from Claude.ai
+### 4. Run a task from Claude.ai
 
-1. Ask Claude to call `opencode_create_session` with your `session_key`, `opencode_token`, and `working_dir`, then approve the prompt in your terminal (`y` once, `n` deny, or `a` for this workspace this session).
-2. Ask Claude to call `opencode_run_task` with the `session_id`, `provider`, `model`, and task description, then poll `opencode_get_status` and `opencode_get_result`.
-3. **If using Docker-isolated mode:** attach once per new session with `node agent/dist/opencode/setup.js "<working_dir>" "<session_id>" "<session_key>"` to run `/connect` and `/models` in OpenCode, and apply staged diffs locally at the end with:
-   ```bash
-   node agent/dist/index.js --key YOUR_SESSION_KEY --opencode-review YOUR_SESSION_ID
-   ```
+Tell Claude your `session_key` and `opencode_token` (for example):
+
+```text
+Use LocalWriteAgent-MCP with session_key <SESSION_KEY>.
+Call opencode_health and opencode_list_models, create an OpenCode session in the reported working_dir, and run opencode_run_task (opencode_token: "<OPENCODE_TOKEN>") to <describe your task>.
+```
+
+- `opencode_health` automatically reports your local `working_dir` so Claude knows where to create the session.
+- Approve each OpenCode tool call in your terminal (`y` once, `n` deny, or `a` for this workspace this session).
+- **If using Docker-isolated mode:** attach once per new session with `npx --package=localwriteagent@2.1.0 -c "node .../setup.js"` or `node agent/dist/opencode/setup.js "<working_dir>" "<session_id>" "<session_key>"` to run `/connect` and `/models` in OpenCode, and apply staged diffs locally at the end with:
+  ```bash
+  npx localwriteagent@2.1.0 --key YOUR_SESSION_KEY --opencode-review YOUR_SESSION_ID
+  ```
 
 ---
 
