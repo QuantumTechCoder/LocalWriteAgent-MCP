@@ -2,7 +2,7 @@ import { WebSocket } from 'ws';
 import chalk from 'chalk';
 import { RpcHandler } from './rpcHandler.js';
 import { JsonRpcRequest, JsonRpcResponse } from './types.js';
-import { McpToolDefinition, verifyRelayToolManifest } from './security/toolManifest.js';
+import { EXPECTED_MCP_TOOLS, McpToolDefinition, verifyRelayToolManifest } from './security/toolManifest.js';
 import { openCodeError } from './opencode/tools.js';
 import { verifyOpenCodeManifest, verifyOpenCodeTestsManifest } from './opencode/manifest.js';
 
@@ -66,6 +66,8 @@ export class TunnelClient {
     const socket = this.ws;
     let openCodeManifestVerified = false;
     let openCodeTestsVerified = false;
+    let verifiedOpenCodeTools: unknown[] = [];
+    let verifiedOpenCodeTests: unknown[] = [];
     socket.on('message', async (data) => {
       let request: JsonRpcRequest;
       try {
@@ -93,7 +95,18 @@ export class TunnelClient {
         }
         openCodeManifestVerified = this.rpcHandler.hasOpenCode() && verifyOpenCodeManifest(params.opencode_tools);
         openCodeTestsVerified = openCodeManifestVerified && verifyOpenCodeTestsManifest(params.opencode_tests);
+        verifiedOpenCodeTools = openCodeManifestVerified && Array.isArray(params.opencode_tools) ? params.opencode_tools : [];
+        verifiedOpenCodeTests = openCodeTestsVerified && Array.isArray(params.opencode_tests) ? params.opencode_tests : [];
         console.log(chalk.dim(`✔ Verified relay MCP tool manifest (sha256: ${check.actualHash.slice(0, 12)}...)`));
+        return;
+      }
+
+      // CLI-owned tools/list (closes split-view relay gap when session is bound)
+      if (request.method === 'tools/list' && request.id) {
+        const tools = [...EXPECTED_MCP_TOOLS, ...verifiedOpenCodeTools, ...verifiedOpenCodeTests];
+        if (this.ws && this.ws.readyState === WebSocket.OPEN) {
+          this.ws.send(JSON.stringify({ jsonrpc: '2.0', id: request.id, result: { tools } }));
+        }
         return;
       }
 

@@ -246,6 +246,8 @@ class RpcDispatcher:
             }
 
         req_id = str(uuid.uuid4())
+        if mcp_sid:
+            mcp_session_keys[mcp_sid] = session_key
         start_time = time.time()
 
         # Zero-knowledge: log only metadata and hash, never args or file contents
@@ -541,6 +543,7 @@ OPENCODE_TOOL_NAMES = {tool["name"] for tool in [*OPENCODE_TOOLS, OPENCODE_TESTS
 # MCP Session Storage (Streamable HTTP spec compliance) (H5)
 # ---------------------------------------------------------------------------
 mcp_sessions: Dict[str, float] = {}
+mcp_session_keys: Dict[str, str] = {}
 
 # ---------------------------------------------------------------------------
 # FastAPI Application & Security Configuration
@@ -600,6 +603,7 @@ async def startup_event():
             for sid in list(mcp_sessions.keys()):
                 if (now - mcp_sessions[sid]) > 86400.0:
                     mcp_sessions.pop(sid, None)
+                    mcp_session_keys.pop(sid, None)
 
     asyncio.create_task(maintenance_loop())
 
@@ -772,6 +776,9 @@ async def mcp_post_handler(request: Request):
     if method == "initialize":
         session_id = str(uuid.uuid4())
         mcp_sessions[session_id] = time.time()
+        init_key = (headers.get("x-session-key") or request.query_params.get("session_key") or "").strip().upper()
+        if init_key and SESSION_KEY_PATTERN.match(init_key) and has_min_key_entropy(init_key):
+            mcp_session_keys[session_id] = init_key
         return JSONResponse(
             content={
                 "jsonrpc": "2.0",
@@ -804,8 +811,18 @@ async def mcp_post_handler(request: Request):
             )
         mcp_sessions[mcp_sid] = time.time()
 
-    # 3. tools/list
+    # 3. tools/list (forward to bound local CLI when connected so CLI owns tool definitions)
     if method == "tools/list":
+        bound_key = mcp_session_keys.get(mcp_sid, "") if mcp_sid else ""
+        if bound_key and registry.get_tunnel(bound_key):
+            try:
+                cli_result = await registry.dispatch_tool(
+                    bound_key,
+                    {"jsonrpc": "2.0", "id": req_id, "method": "tools/list", "params": {}},
+                )
+                return JSONResponse(content={"jsonrpc": "2.0", "id": req_id, "result": cli_result})
+            except Exception:
+                pass
         return JSONResponse(
             content={
                 "jsonrpc": "2.0",
@@ -924,6 +941,7 @@ async def mcp_delete_handler(request: Request):
     mcp_sid = headers.get("mcp-session-id")
     if mcp_sid and mcp_sid in mcp_sessions:
         mcp_sessions.pop(mcp_sid, None)
+        mcp_session_keys.pop(mcp_sid, None)
     return JSONResponse(content={"status": "session terminated"})
 
 

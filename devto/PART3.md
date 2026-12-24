@@ -1,0 +1,38 @@
+---
+title: "LocalWriteAgent-MCP Part 3: Closing the Split-View Relay Gap & Snapshot Drift Protection"
+published: false
+tags: showdev, discuss, mcp, security
+---
+
+In [Part 1](https://dev.to/necoz/i-built-a-zero-knowledge-mcp-bridge-to-let-claudeai-edit-my-local-codebase-safely-580b) and [Part 2](https://dev.to/necoz/localwriteagent-mcp-part-2-anti-tool-poisoning-docker-self-hosting-and-isolated-opencode-tasks-4co1), we built **LocalWriteAgent-MCP** (`npx localwriteagent@2.1.0`) and shipped TOFU tool-manifest verification, Docker Compose self-hosting, and isolated OpenCode tasks.
+
+Right after Part 2 went live, two sharp edge cases were pointed out in the architecture:
+
+---
+
+## 1. Closing the Split-View Relay vs. TOFU Manifest Gap
+
+Previously, verifying `relay/tools_manifest` over the WebSocket caught accidental drift or a modified static `MCP_TOOLS` definition, **but** `claude.ai` still received `tools/list` directly from the relay's `POST /mcp` handler. A genuinely malicious relay could serve a clean manifest to the CLI while returning altered tool descriptions to `claude.ai`.
+
+**What we changed (`relay/app.py` + `agent/src/client.ts`):**
+- On `initialize`, if `X-Session-Key` or `?session_key=<KEY>` is passed on `/mcp`, the relay binds that `mcp-session-id` to your `session_key` immediately. On `tools/call`, it also records the bound `session_key`.
+- When `tools/list` arrives on a bound session with an active tunnel, the relay forwards `tools/list` over the WebSocket to your **local CLI**, which serves its own pinned `EXPECTED_MCP_TOOLS` (and verified OpenCode tools) directly.
+- For unauthenticated pre-session discovery (before any `session_key` is known), self-hosting your own relay with `compose.yaml` (`docker compose up -d`) remains the strongest guarantee because you control the `POST /mcp` endpoint itself.
+
+---
+
+## 2. Base Drift Detection Before `--opencode-review`
+
+In Docker-isolated mode, `prepareCheckout` snapshots `HEAD` into separate `baseline/` and `workspace/` directories. If you continued editing locally or committed new work while an OpenCode task ran in the background, `git apply` during `npx localwriteagent@2.1.0 --key <SESSION_KEY> --opencode-review <SESSION_ID>` could apply against a moved base.
+
+**What we changed (`agent/src/opencode/review.ts`):**
+- Added `verifyBaseUnchanged(checkout, patchPath)`, which runs **both before prompting `[Y]es / [N]o` and inside the review lock right before `git apply`**:
+  1. Verifies `git rev-parse --verify HEAD^{commit}` still matches `checkout.commit`.
+  2. Computes the SHA-256 of every file touched by the staged patch in `checkout.baseline` vs. your live working tree (`checkout.source`) and aborts with a clear error if any touched file changed locally.
+
+---
+
+## Try It Out
+
+- **GitHub:** [QuantumTechCoder/LocalWriteAgent-MCP](https://github.com/QuantumTechCoder/LocalWriteAgent-MCP)
+- **CLI (npm):** `npx localwriteagent@2.1.0`
