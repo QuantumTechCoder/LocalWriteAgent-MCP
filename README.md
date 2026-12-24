@@ -144,7 +144,7 @@ curl -fsS http://127.0.0.1:7860/health
 ```bash
 npm ci
 npm run build:agent
-node agent/dist/index.js --relay wss://your-domain.com --dir "/absolute/path/to/project"
+npx localwriteagent@2.1.0 --relay wss://your-domain.com --dir "/absolute/path/to/project"
 ```
 
 ---
@@ -217,7 +217,7 @@ Call opencode_health and opencode_list_models, create an OpenCode session in the
 
 - `opencode_health` automatically reports your local `working_dir` so Claude knows where to create the session.
 - Approve each OpenCode tool call in your terminal (`y` once, `n` deny, or `a` for this workspace this session).
-- **If using Docker-isolated mode:** attach once per new session with `npx --package=localwriteagent@2.1.0 -c "node .../setup.js"` or `node agent/dist/opencode/setup.js "<working_dir>" "<session_id>" "<session_key>"` to run `/connect` and `/models` in OpenCode, and apply staged diffs locally at the end with:
+- **If using Docker-isolated mode:** attach once per new session using the OpenCode setup helper inside `localwriteagent@2.1.0` to run `/connect` and `/models`, and apply staged diffs locally at the end with:
   ```bash
   npx localwriteagent@2.1.0 --key YOUR_SESSION_KEY --opencode-review YOUR_SESSION_ID
   ```

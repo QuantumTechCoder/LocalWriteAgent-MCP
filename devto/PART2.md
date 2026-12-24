@@ -2,7 +2,7 @@
 title: "LocalWriteAgent-MCP Part 2: Anti-Tool-Poisoning, Docker Self-Hosting, and Isolated OpenCode Tasks"
 published: false
 cover_image: https://localwrite-mcp.pages.dev/screenshots/part2-cover.jpg
-tags: mcp, claude, opensource, docker
+tags: showdev, discuss, mcp, opensource
 ---
 
 ![LocalWriteAgent-MCP Part 2 Cover](https://localwrite-mcp.pages.dev/screenshots/part2-cover.jpg)
@@ -80,7 +80,7 @@ Because an autonomous coding agent edits multiple files and runs commands, you c
   - **Local diff review before applying:** OpenCode changes never touch your real checkout automatically. You inspect and apply the staged diff explicitly via:
 
 ```bash
-node agent/dist/index.js --key YOUR_SESSION_KEY --opencode-review YOUR_SESSION_ID
+npx localwriteagent@2.1.0 --key YOUR_SESSION_KEY --opencode-review YOUR_SESSION_ID
 ```
 
 ### Docker Compose Relay Self-Hosting
