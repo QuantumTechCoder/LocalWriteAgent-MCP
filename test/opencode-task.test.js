@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, realpath, rm, writeFile } from 'node:fs/promises';
 import { createHash } from 'node:crypto';
 import os from 'node:os';
 import path from 'node:path';
@@ -238,7 +238,7 @@ import http from 'node:http';
 import { OpenCodeSessionTools } from '../agent/dist/opencode/session-tools.js';
 
 test('direct local OpenCode tasks run without Docker or Git when dockerTasks is false', async (t) => {
-  const root = await mkdtemp(path.join(os.tmpdir(), 'lwa-direct-oc-'));
+  const root = await realpath(await mkdtemp(path.join(os.tmpdir(), 'lwa-direct-oc-')));
   const workspace = path.join(root, 'plain-folder');
   const dataDir = path.join(root, 'state');
   await mkdir(workspace);
