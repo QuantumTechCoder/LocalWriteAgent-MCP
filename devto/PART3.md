@@ -1,8 +1,11 @@
 ---
 title: "LocalWriteAgent-MCP Part 3: Closing the Split-View Relay Gap & Snapshot Drift Protection"
 published: false
+cover_image: https://localwrite-mcp.pages.dev/screenshots/part3-cover.jpg
 tags: showdev, discuss, mcp, security
 ---
+
+![LocalWriteAgent-MCP Part 3 Cover](https://localwrite-mcp.pages.dev/screenshots/part3-cover.jpg)
 
 In [Part 1](https://dev.to/necoz/i-built-a-zero-knowledge-mcp-bridge-to-let-claudeai-edit-my-local-codebase-safely-580b) and [Part 2](https://dev.to/necoz/localwriteagent-mcp-part-2-anti-tool-poisoning-docker-self-hosting-and-isolated-opencode-tasks-4co1), we built **LocalWriteAgent-MCP** (`npx localwriteagent@2.1.1`) and shipped TOFU tool-manifest verification, Docker Compose self-hosting, and isolated OpenCode tasks.
 
