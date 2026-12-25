@@ -32,6 +32,20 @@ In Docker-isolated mode, `prepareCheckout` snapshots `HEAD` into separate `basel
 
 ---
 
+## 3. Production & Cross-Platform CI Bug Fixes
+
+Shipping the `tools/list` forwarding patch also uncovered two real bugs that we caught, fixed, and verified with runtime tests:
+
+1. **Relay `500` on `tools/call` (`relay/app.py`):**
+   - `mcp_session_keys[mcp_sid] = session_key` had been placed inside `RpcDispatcher.dispatch_tool` where `mcp_sid` was out of scope (`NameError`), causing `claude.ai` to report `"The connector's server isn't responding."` before any tool call reached `/logs` or the local CLI.
+   - `tools/list` forwarding also referenced an outdated helper name instead of `session_registry.has(bound_key)` + `dispatcher.dispatch_raw(...)`.
+   - Moved the `mcp_session_keys` binding into `mcp_post_handler`, added `RpcDispatcher.dispatch_raw`, and verified both `tools/call` and bound `tools/list` with FastAPI `TestClient`.
+2. **Windows 8.3 Short Path Mismatch in CI (`test/opencode-task.test.js`):**
+   - On GitHub Actions `windows-latest`, `os.tmpdir()` returns the DOS 8.3 short path (`C:\Users\RUNNER~1\...`) while `realpath()` resolves `runneradmin`. That caused the direct-mode OpenCode session location check to reject the mock server's directory.
+   - Canonicalized the temp root with `realpath(await mkdtemp(...))` so both `ubuntu-latest` and `windows-latest` CI jobs pass cleanly.
+
+---
+
 ## Try It Out
 
 - **GitHub:** [QuantumTechCoder/LocalWriteAgent-MCP](https://github.com/QuantumTechCoder/LocalWriteAgent-MCP)
