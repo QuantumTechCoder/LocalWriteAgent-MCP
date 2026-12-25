@@ -1,8 +1,10 @@
 ---
 title: "LocalWriteAgent-MCP Part 2: Anti-Tool-Poisoning, Docker Self-Hosting, and Isolated OpenCode Tasks"
-published: false
+published: true
+series: "LocalWriteAgent-MCP"
 cover_image: https://localwrite-mcp.pages.dev/screenshots/part2-cover.jpg
 tags: showdev, discuss, mcp, opensource
+devto_url: https://dev.to/necoz/localwriteagent-mcp-part-2-anti-tool-poisoning-docker-self-hosting-and-isolated-opencode-tasks-4co1
 ---
 
 ![LocalWriteAgent-MCP Part 2 Cover](https://localwrite-mcp.pages.dev/screenshots/part2-cover.jpg)

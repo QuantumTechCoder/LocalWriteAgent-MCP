@@ -1,6 +1,7 @@
 ---
 title: "I Built a Zero-Knowledge MCP Bridge to Let Claude.ai Edit My Local Codebase Safely"
 published: true
+series: "LocalWriteAgent-MCP"
 cover_image: https://localwrite-mcp.pages.dev/screenshots/00-cover.jpg
 tags: mcp, claude, opensource, security
 devto_url: https://dev.to/necoz/i-built-a-zero-knowledge-mcp-bridge-to-let-claudeai-edit-my-local-codebase-safely-580b

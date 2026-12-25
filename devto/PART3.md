@@ -1,6 +1,7 @@
 ---
 title: "LocalWriteAgent-MCP Part 3: Closing the Split-View Relay Gap & Snapshot Drift Protection"
 published: false
+series: "LocalWriteAgent-MCP"
 cover_image: https://localwrite-mcp.pages.dev/screenshots/part3-cover.jpg
 tags: showdev, discuss, mcp, security
 ---
