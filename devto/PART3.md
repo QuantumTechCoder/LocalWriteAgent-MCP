@@ -46,6 +46,26 @@ Shipping the `tools/list` forwarding patch also uncovered two real bugs that we 
 
 ---
 
+## 4. Real-World Stress Test: Building AstraForxOS-Web End-to-End
+
+To verify that `npx localwriteagent@2.1.1` + the fixed HF Space relay + OpenCode (`BigPickle`) hold up under a real multi-file project (not just a single `index.html`), we used `claude.ai` as the planner and delegated the implementation of **AstraForxOS-Web** — a React/Vite browser OS with a window manager, taskbar, app launcher, and an x86 `v86` Linux VM app — straight to disk:
+
+![Prompting Claude.ai to plan AstraForxOS-Web and delegate implementation to OpenCode via LocalWriteAgent-MCP](https://localwrite-mcp.pages.dev/screenshots/part3-astra-prompt.png)
+
+When Claude needed access outside the initial folder boundary, `LocalWriteAgent-MCP` enforced its interactive folder-access approval flow:
+
+![Claude.ai requesting folder access through LocalWriteAgent-MCP](https://localwrite-mcp.pages.dev/screenshots/part3-astra-folder-approval.png)
+
+And in the local terminal, `opencode_health`, `opencode_list_models`, and `opencode_create_session` executed cleanly over the verified tunnel:
+
+![LocalWriteAgent-MCP v2.1.1 executing OpenCode health, model discovery, and session creation](https://localwrite-mcp.pages.dev/screenshots/part3-astra-listener.jpg)
+
+The resulting **AstraForxOS-Web** app booted live at `http://localhost:5174` with desktop icons, taskbar, app launcher, Settings, and Linux VM (`v86`) integration:
+
+![AstraForxOS-Web running live at localhost:5174](https://localwrite-mcp.pages.dev/screenshots/part3-astra-os-live.jpg)
+
+---
+
 ## Try It Out
 
 - **GitHub:** [QuantumTechCoder/LocalWriteAgent-MCP](https://github.com/QuantumTechCoder/LocalWriteAgent-MCP)
