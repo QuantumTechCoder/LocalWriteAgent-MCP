@@ -246,8 +246,6 @@ class RpcDispatcher:
             }
 
         req_id = str(uuid.uuid4())
-        if mcp_sid:
-            mcp_session_keys[mcp_sid] = session_key
         start_time = time.time()
 
         # Zero-knowledge: log only metadata and hash, never args or file contents
@@ -301,6 +299,21 @@ class RpcDispatcher:
                 "isError": True,
                 "content": [{"type": "text", "text": f"[Relay] Failed to forward request over tunnel: {str(e)}"}],
             }
+
+    async def dispatch_raw(self, session_key: str, method: str, params: Dict[str, Any]) -> Dict[str, Any]:
+        ws = session_registry.get(session_key)
+        if not ws:
+            raise RuntimeError("No active tunnel")
+        req_id = str(uuid.uuid4())
+        loop = asyncio.get_running_loop()
+        future: asyncio.Future = loop.create_future()
+        self._pending[req_id] = (future, session_key, method, time.time())
+        try:
+            await ws.send_text(json.dumps({"jsonrpc": "2.0", "id": req_id, "method": method, "params": params}))
+            return await asyncio.wait_for(future, timeout=10.0)
+        except Exception:
+            self._pending.pop(req_id, None)
+            raise
 
     def handle_message(self, data: str, session_key: str) -> None:
         try:
@@ -814,13 +827,11 @@ async def mcp_post_handler(request: Request):
     # 3. tools/list (forward to bound local CLI when connected so CLI owns tool definitions)
     if method == "tools/list":
         bound_key = mcp_session_keys.get(mcp_sid, "") if mcp_sid else ""
-        if bound_key and registry.get_tunnel(bound_key):
+        if bound_key and session_registry.has(bound_key):
             try:
-                cli_result = await registry.dispatch_tool(
-                    bound_key,
-                    {"jsonrpc": "2.0", "id": req_id, "method": "tools/list", "params": {}},
-                )
-                return JSONResponse(content={"jsonrpc": "2.0", "id": req_id, "result": cli_result})
+                cli_result = await dispatcher.dispatch_raw(bound_key, "tools/list", {})
+                if isinstance(cli_result, dict) and isinstance(cli_result.get("tools"), list):
+                    return JSONResponse(content={"jsonrpc": "2.0", "id": req_id, "result": cli_result})
             except Exception:
                 pass
         return JSONResponse(
@@ -883,6 +894,8 @@ async def mcp_post_handler(request: Request):
             )
 
         rate_limiter.reset(client_ip)
+        if mcp_sid:
+            mcp_session_keys[mcp_sid] = session_key
         if tool_name in OPENCODE_TOOL_NAMES and not session_registry.supports_opencode(session_key, tool_name):
             return JSONResponse(content={
                 "jsonrpc": "2.0", "id": req_id,
