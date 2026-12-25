@@ -46,25 +46,23 @@ Shipping the `tools/list` forwarding patch also uncovered two real bugs that we 
 
 ---
 
-## 4. Real-World Stress Test: Building AstraForxOS-Web
+## 4. Real-World Stress Test: Building `AstraForxOS-Web` End-to-End
 
-To prove the full stack (`claude.ai` -> Hugging Face Relay -> `npx localwriteagent@2.1.1` -> local OpenCode `big-pickle`) works on a non-trivial multi-file app, we had Claude act as planner and prompter to build **AstraForxOS-Web** — a React + Vite browser OS with a taskbar, app launcher, and a real x86 Linux VM (`v86`) under an 800MB RAM budget:
+To prove everything works together on `npx localwriteagent@2.1.1` after the fixes above, we ran a real multi-file stress test: asking `claude.ai` (Haiku 5.5) to act as the architect/planner and delegate building a client-side React/Vite web OS (**AstraForxOS-Web**, complete with a `v86` x86 Linux VM launcher, window manager, taskbar, and settings) to local OpenCode (`BigPickle`).
 
-1. Claude first checks `opencode_health` / `opencode_list_models` and requests explicit folder access when needed:
+1. **Folder Access & Terminal Approvals:** Claude requested write access via `request_folder_access` in the UI, while `npx localwriteagent@2.1.1` verified the relay manifest SHA-256 and gated `opencode_health`, `opencode_list_models`, and `opencode_create_session` in the terminal:
 
-![Claude.ai requesting folder access via LocalWriteAgent-MCP](https://localwrite-mcp.pages.dev/screenshots/part3-astraforx-folder-approval.png)
+![Claude.ai requesting folder access via LocalWriteAgent-MCP](https://localwrite-mcp.pages.dev/screenshots/part3-claude-folder-approval.png)
 
-2. The local listener verifies the relay's SHA-256 tool manifest, prompts for interactive approval (`[y]es / [n]o / [a]lways`), and tracks each OpenCode call:
+![LocalWriteAgent-MCP v2.1.1 verifying manifest and executing OpenCode health, model discovery, and session creation](https://localwrite-mcp.pages.dev/screenshots/part3-cli-opencode-calls.png)
 
-![npx localwriteagent@2.1.1 approving and running OpenCode tools for AstraForxOS-Web](https://localwrite-mcp.pages.dev/screenshots/part3-astraforx-terminal.png)
+2. **Planning & Delegated Build:** Claude planned the OS architecture and delegated the implementation to the local OpenCode session:
 
-3. Claude plans the architecture, delegates implementation and `vitest` checks to OpenCode, and verifies the build:
+![Claude.ai planning AstraForxOS-Web architecture and delegating to OpenCode](https://localwrite-mcp.pages.dev/screenshots/part3-claude-plan.png)
 
-![Claude.ai orchestrating AstraForxOS-Web build via OpenCode](https://localwrite-mcp.pages.dev/screenshots/part3-astraforx-claude-plan.png)
+3. **Live Result:** OpenCode built the project directly on disk, and the Vite app launched cleanly at `http://localhost:5174`:
 
-4. And the resulting app running locally on `http://localhost:5174`:
-
-![AstraForxOS-Web running live at localhost:5174](https://localwrite-mcp.pages.dev/screenshots/part3-astraforx-os-live.png)
+![AstraForxOS-Web running live at localhost:5174](https://localwrite-mcp.pages.dev/screenshots/part3-astraforxos-live.png)
 
 ---
 
