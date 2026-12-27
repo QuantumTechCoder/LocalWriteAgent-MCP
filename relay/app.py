@@ -557,6 +557,7 @@ OPENCODE_TOOL_NAMES = {tool["name"] for tool in [*OPENCODE_TOOLS, OPENCODE_TESTS
 # ---------------------------------------------------------------------------
 mcp_sessions: Dict[str, float] = {}
 mcp_session_keys: Dict[str, str] = {}
+mcp_cli_tools_cache: Dict[str, Dict[str, Any]] = {}
 
 # ---------------------------------------------------------------------------
 # FastAPI Application & Security Configuration
@@ -790,7 +791,7 @@ async def mcp_post_handler(request: Request):
         session_id = str(uuid.uuid4())
         mcp_sessions[session_id] = time.time()
         init_key = (headers.get("x-session-key") or request.query_params.get("session_key") or "").strip().upper()
-        if init_key and SESSION_KEY_PATTERN.match(init_key) and has_min_key_entropy(init_key):
+        if init_key and KEY_REGEX.match(init_key) and len(set(init_key)) >= 8:
             mcp_session_keys[session_id] = init_key
         return JSONResponse(
             content={
@@ -824,16 +825,39 @@ async def mcp_post_handler(request: Request):
             )
         mcp_sessions[mcp_sid] = time.time()
 
-    # 3. tools/list (forward to bound local CLI when connected so CLI owns tool definitions)
+    # 3. tools/list (forward to bound local CLI when connected; fail closed if bound & uncached)
     if method == "tools/list":
         bound_key = mcp_session_keys.get(mcp_sid, "") if mcp_sid else ""
-        if bound_key and session_registry.has(bound_key):
-            try:
-                cli_result = await dispatcher.dispatch_raw(bound_key, "tools/list", {})
-                if isinstance(cli_result, dict) and isinstance(cli_result.get("tools"), list):
-                    return JSONResponse(content={"jsonrpc": "2.0", "id": req_id, "result": cli_result})
-            except Exception:
-                pass
+        if bound_key:
+            if session_registry.has(bound_key):
+                try:
+                    cli_result = await dispatcher.dispatch_raw(bound_key, "tools/list", {})
+                    if isinstance(cli_result, dict) and isinstance(cli_result.get("tools"), list):
+                        mcp_cli_tools_cache[bound_key] = cli_result
+                        meta = cli_result.get("_meta")
+                        manifest_sha = meta.get("manifest_sha256") if isinstance(meta, dict) else None
+                        log_buffer.add(
+                            "tools_list",
+                            "Served CLI-verified tools/list",
+                            {"session_hash": hash_key(bound_key), "manifest_sha256": str(manifest_sha or "")[:16]},
+                        )
+                        return JSONResponse(content={"jsonrpc": "2.0", "id": req_id, "result": cli_result})
+                except Exception:
+                    pass
+            cached_tools = mcp_cli_tools_cache.get(bound_key)
+            if cached_tools is not None:
+                return JSONResponse(content={"jsonrpc": "2.0", "id": req_id, "result": cached_tools})
+            return JSONResponse(
+                status_code=503,
+                content={
+                    "jsonrpc": "2.0",
+                    "id": req_id,
+                    "error": {
+                        "code": -32000,
+                        "message": "Bound local CLI tunnel is disconnected; refusing fallback to static relay tools.",
+                    },
+                },
+            )
         return JSONResponse(
             content={
                 "jsonrpc": "2.0",
@@ -1028,10 +1052,10 @@ Open **claude.ai** -> **Settings** -> **Developer / Connectors** -> **Add Custom
 Run in your local project directory:
 ```bash
 # Default Safe Mode (prompts with color-coded diff before writes/patches, confirms deletes):
-npx localwriteagent@2.1.1
+npx localwriteagent@2.1.2
 
 # Or Unrestricted Mode (auto-approves writes/patches inside working directory; deletes still confirm):
-npx localwriteagent@2.1.1 --yes
+npx localwriteagent@2.1.2 --yes
 ```
 
 ---

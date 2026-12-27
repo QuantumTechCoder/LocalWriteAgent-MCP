@@ -2,7 +2,9 @@ import { WebSocket } from 'ws';
 import chalk from 'chalk';
 import { RpcHandler } from './rpcHandler.js';
 import { JsonRpcRequest, JsonRpcResponse } from './types.js';
-import { EXPECTED_MCP_TOOLS, McpToolDefinition, verifyRelayToolManifest } from './security/toolManifest.js';
+import {
+  computeToolsManifestHash, EXPECTED_MCP_TOOLS, McpToolDefinition, verifyRelayToolManifest,
+} from './security/toolManifest.js';
 import { openCodeError } from './opencode/tools.js';
 import { verifyOpenCodeManifest, verifyOpenCodeTestsManifest } from './opencode/manifest.js';
 
@@ -103,9 +105,15 @@ export class TunnelClient {
 
       // CLI-owned tools/list (closes split-view relay gap when session is bound)
       if (request.method === 'tools/list' && request.id) {
-        const tools = [...EXPECTED_MCP_TOOLS, ...verifiedOpenCodeTools, ...verifiedOpenCodeTests];
+        const tools = [...EXPECTED_MCP_TOOLS, ...verifiedOpenCodeTools, ...verifiedOpenCodeTests] as McpToolDefinition[];
+        const manifestSha256 = computeToolsManifestHash(tools);
+        const toolHashes = Object.fromEntries(tools.map((t) => [t.name, computeToolsManifestHash([t])]));
         if (this.ws && this.ws.readyState === WebSocket.OPEN) {
-          this.ws.send(JSON.stringify({ jsonrpc: '2.0', id: request.id, result: { tools } }));
+          this.ws.send(JSON.stringify({
+            jsonrpc: '2.0',
+            id: request.id,
+            result: { tools, _meta: { manifest_sha256: manifestSha256, tool_hashes: toolHashes } },
+          }));
         }
         return;
       }

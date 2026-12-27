@@ -1,6 +1,6 @@
 import { execFile } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
-import { cp, lstat, mkdir, mkdtemp, open, readdir, readFile, rename, rm, unlink, writeFile } from 'node:fs/promises';
+import { cp, lstat, mkdir, mkdtemp, open, readdir, readFile, realpath, rename, rm, unlink, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { promisify } from 'node:util';
 import { promptQueue } from '../prompt/interactive.js';
@@ -117,21 +117,58 @@ async function fileSha256(filePath: string): Promise<string | null> {
   }
 }
 
-async function verifyBaseUnchanged(checkout: StagedCheckout, patchPath: string): Promise<void> {
-  const { stdout: headOut } = await git(checkout.source, ['rev-parse', '--verify', 'HEAD^{commit}']);
+async function verifyHeadUnchanged(checkout: StagedCheckout, liveRoot: string): Promise<void> {
+  const { stdout: headOut } = await git(liveRoot, ['rev-parse', '--verify', 'HEAD^{commit}']);
   if (headOut.trim() !== checkout.commit) {
     throw new Error('Repository HEAD changed since the OpenCode snapshot was taken. Review aborted to protect newer commits.');
   }
+}
+
+async function touchedPatchPaths(checkout: StagedCheckout, patchPath: string): Promise<string[]> {
   const { stdout: numstat } = await git(path.dirname(checkout.workspace), ['apply', '--numstat', '-z', '-p2', '--', patchPath]);
+  const paths: string[] = [];
   for (const entry of numstat.split('\0').filter(Boolean)) {
     const [, , relative] = entry.split('\t');
     if (!relative || !isStagedPath(relative)) throw new Error('Invalid task diff path.');
-    const baseHash = await fileSha256(path.join(checkout.baseline, relative));
-    const liveHash = await fileSha256(path.join(checkout.source, relative));
-    if (baseHash !== liveHash) {
-      throw new Error(`Local file "${relative}" changed since the OpenCode snapshot was taken. Review aborted to protect local edits.`);
+    paths.push(relative);
+  }
+  return paths;
+}
+
+async function verifyFilesMatchRoot(
+  checkout: StagedCheckout,
+  patchPath: string,
+  expectedDir: string,
+  errorMessage: (relative: string) => string,
+): Promise<void> {
+  const liveRoot = await realpath(checkout.source);
+  const expectedRoot = await realpath(expectedDir);
+  await verifyHeadUnchanged(checkout, liveRoot);
+  for (const relative of await touchedPatchPaths(checkout, patchPath)) {
+    const expectedHash = await fileSha256(path.join(expectedRoot, ...relative.split('/')));
+    const liveHash = await fileSha256(path.join(liveRoot, ...relative.split('/')));
+    if (expectedHash !== liveHash) {
+      throw new Error(errorMessage(relative));
     }
   }
+}
+
+export async function verifyBaseUnchanged(checkout: StagedCheckout, patchPath: string): Promise<void> {
+  await verifyFilesMatchRoot(
+    checkout,
+    patchPath,
+    checkout.baseline,
+    (relative) => `Local file "${relative}" changed since the OpenCode snapshot was taken. Review aborted to protect local edits.`,
+  );
+}
+
+export async function verifyPostApply(checkout: StagedCheckout, patchPath: string): Promise<void> {
+  await verifyFilesMatchRoot(
+    checkout,
+    patchPath,
+    checkout.workspace,
+    (relative) => `Local file "${relative}" changed concurrently during patch apply. Please inspect your working tree.`,
+  );
 }
 
 export async function reviewAndApply(checkout: StagedCheckout, dataDir: string, timeoutSec: number): Promise<boolean> {
@@ -165,6 +202,7 @@ export async function reviewAndApply(checkout: StagedCheckout, dataDir: string, 
     try {
       await verifyBaseUnchanged(checkout, filename);
       await git(checkout.source, ['apply', ...args]);
+      await verifyPostApply(checkout, filename);
     } finally {
       await lock.close();
       await unlink(lockPath);

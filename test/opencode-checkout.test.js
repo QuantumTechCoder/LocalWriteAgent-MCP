@@ -5,7 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { prepareCheckout } from '../agent/dist/opencode/checkout.js';
-import { checkoutPatch, checkpointCheckout } from '../agent/dist/opencode/review.js';
+import { checkoutPatch, checkpointCheckout, verifyBaseUnchanged, verifyPostApply } from '../agent/dist/opencode/review.js';
 
 async function fixture(t) {
   const root = await mkdtemp(path.join(os.tmpdir(), 'lwa-checkout-'));
@@ -90,3 +90,31 @@ for (const kind of ['file', 'directory']) {
     await assert.rejects(checkoutPatch(stage), /link or special file/);
   });
 }
+
+test('verifyBaseUnchanged and verifyPostApply catch drift and handle non-canonical source paths', async (t) => {
+  const { root, repo, git } = await fixture(t);
+  await writeFile(path.join(repo, 'app.txt'), 'v1\n');
+  git('add', 'app.txt');
+  git('-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid', 'commit', '-qm', 'init');
+
+  const stage = await prepareCheckout(repo, path.join(root, 'staged'));
+  await writeFile(path.join(stage.workspace, 'app.txt'), 'v2\n');
+  const patch = await checkoutPatch(stage);
+  const patchFile = path.join(root, 'review.patch');
+  await writeFile(patchFile, patch);
+
+  const uncanonical = { ...stage, source: path.join(repo, '.', '..', path.basename(repo)) };
+  await verifyBaseUnchanged(uncanonical, patchFile);
+
+  await writeFile(path.join(repo, 'app.txt'), 'local-edit\n');
+  await assert.rejects(verifyBaseUnchanged(uncanonical, patchFile), /changed since the OpenCode snapshot/);
+
+  await writeFile(path.join(repo, 'app.txt'), 'raced-after-apply\n');
+  await assert.rejects(verifyPostApply(uncanonical, patchFile), /changed concurrently during patch apply/);
+
+  await writeFile(path.join(repo, 'app.txt'), 'v2\n');
+  await verifyPostApply(uncanonical, patchFile);
+
+  git('-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid', 'commit', '--allow-empty', '-qm', 'second');
+  await assert.rejects(verifyBaseUnchanged(uncanonical, patchFile), /Repository HEAD changed/);
+});
