@@ -1,19 +1,196 @@
-const WIDE_TITLE = [
-  '██╗      ██████╗  ██████╗ █████╗ ██╗     ██╗    ██╗██████╗ ██╗████████╗███████╗ █████╗  ██████╗ ███████╗███╗   ██╗████████╗      ███╗   ███╗ ██████╗██████╗ ',
-  '██║     ██╔═══██╗██╔════╝██╔══██╗██║     ██║    ██║██╔══██╗██║╚══██╔══╝██╔════╝██╔══██╗██╔════╝ ██╔════╝████╗  ██║╚══██╔══╝      ████╗ ████║██╔════╝██╔══██╗',
-  '██║     ██║   ██║██║     ███████║██║     ██║ █╗ ██║██████╔╝██║   ██║   █████╗  ███████║██║  ███╗█████╗  ██╔██╗ ██║   ██║   █████╗██╔████╔██║██║     ██████╔╝',
-  '██║     ██║   ██║██║     ██╔══██║██║     ██║███╗██║██╔══██╗██║   ██║   ██╔══╝  ██╔══██║██║   ██║██╔══╝  ██║╚██╗██║   ██║   ╚════╝██║╚██╔╝██║██║     ██╔═══╝ ',
-  '███████╗╚██████╔╝╚██████╗██║  ██║███████╗╚███╔███╔╝██║  ██║██║   ██║   ███████╗██║  ██║╚██████╔╝███████╗██║ ╚████║   ██║         ██║ ╚═╝ ██║╚██████╗██║     ',
-  '╚══════╝ ╚═════╝  ╚═════╝╚═╝  ╚═╝╚══════╝ ╚══╝╚══╝ ╚═╝  ╚═╝╚═╝   ╚═╝   ╚══════╝╚═╝  ╚═╝ ╚═════╝ ╚══════╝╚═╝  ╚═══╝   ╚═╝         ╚═╝     ╚═╝ ╚═════╝╚═╝     ',
-];
+// 7-row pixel bitmap font rendered with Unicode half-blocks (▀, ▄, █)
+// Matches the crisp OpenCode-style pixel block aesthetic (2 vertical pixels per terminal row).
+const GLYPHS: Record<string, readonly string[]> = {
+  L: [
+    '█    ',
+    '█    ',
+    '█    ',
+    '█    ',
+    '█    ',
+    '█████',
+    '     ',
+  ],
+  o: [
+    '     ',
+    '     ',
+    '████ ',
+    '█  █ ',
+    '█  █ ',
+    '████ ',
+    '     ',
+  ],
+  c: [
+    '     ',
+    '     ',
+    '████ ',
+    '█    ',
+    '█    ',
+    '████ ',
+    '     ',
+  ],
+  a: [
+    '     ',
+    '     ',
+    '████ ',
+    '   █ ',
+    '████ ',
+    '████ ',
+    '     ',
+  ],
+  l: [
+    '██   ',
+    ' █   ',
+    ' █   ',
+    ' █   ',
+    ' █   ',
+    ' ███ ',
+    '     ',
+  ],
+  W: [
+    '█   █',
+    '█   █',
+    '█ █ █',
+    '█ █ █',
+    '█████',
+    ' █ █ ',
+    '     ',
+  ],
+  r: [
+    '     ',
+    '     ',
+    '███  ',
+    '█  █ ',
+    '█    ',
+    '█    ',
+    '     ',
+  ],
+  i: [
+    ' █   ',
+    '     ',
+    '██   ',
+    ' █   ',
+    ' █   ',
+    '███  ',
+    '     ',
+  ],
+  t: [
+    ' █   ',
+    '████ ',
+    ' █   ',
+    ' █   ',
+    ' █   ',
+    ' ███ ',
+    '     ',
+  ],
+  e: [
+    '     ',
+    '     ',
+    '████ ',
+    '█▀▀█ ',
+    '█    ',
+    '████ ',
+    '     ',
+  ],
+  A: [
+    ' ███ ',
+    '█   █',
+    '█   █',
+    '█████',
+    '█   █',
+    '█   █',
+    '     ',
+  ],
+  g: [
+    '     ',
+    '     ',
+    '████ ',
+    '█  █ ',
+    '████ ',
+    '   █ ',
+    '███  ',
+  ],
+  n: [
+    '     ',
+    '     ',
+    '███  ',
+    '█  █ ',
+    '█  █ ',
+    '█  █ ',
+    '     ',
+  ],
+  '-': [
+    '     ',
+    '     ',
+    '     ',
+    '████ ',
+    '     ',
+    '     ',
+    '     ',
+  ],
+  M: [
+    '█   █',
+    '██ ██',
+    '█ █ █',
+    '█   █',
+    '█   █',
+    '█   █',
+    '     ',
+  ],
+  C: [
+    ' ████',
+    '█    ',
+    '█    ',
+    '█    ',
+    '█    ',
+    ' ████',
+    '     ',
+  ],
+  P: [
+    '████ ',
+    '█   █',
+    '█   █',
+    '████ ',
+    '█    ',
+    '█    ',
+    '     ',
+  ],
+};
 
-const COMPACT_TITLE = [
-  ' _                _ __      __   _ _         _                    _        __  __  ___ ___ ',
-  '| |   ___  __ __ _| |\\ \\    / / _(_) |_ ___  /_\\  __ _ ___ _ _ | |_ ___|  \\/  |/ __| _ \\',
-  '| |__/ _ \\/ _/ _` | | \\ \\/\\/ / \'_| |  _/ -_)/ _ \\/ _` / -_) \' \\|  _|___| |\\/| | (__|  _/',
-  '|____\\___/\\__\\__,_|_|  \\_/\\_/|_| |_|\\__\\___/_/ \\_\\__, \\___|_||_|\\__|   |_|  |_|\\___|_|  ',
-  '                                                 |___/                                   ',
-];
+function renderHalfBlockText(text: string): string[] {
+  const height = 7;
+  const pixelRows: string[] = Array.from({ length: height }, () => '');
+  for (let c = 0; c < text.length; c++) {
+    const ch = text[c] ?? '';
+    const glyph = GLYPHS[ch];
+    if (!glyph) continue;
+    const gap = c < text.length - 1 ? ' ' : '';
+    for (let r = 0; r < height; r++) {
+      const raw = (glyph[r] ?? '').replace(/▀/g, '█');
+      pixelRows[r] += raw + gap;
+    }
+  }
+
+  const out: string[] = [];
+  for (let r = 0; r < height; r += 2) {
+    const top = pixelRows[r] ?? '';
+    const bot = pixelRows[r + 1] ?? '';
+    const width = Math.max(top.length, bot.length);
+    let line = '';
+    for (let x = 0; x < width; x++) {
+      const tOn = (top[x] ?? ' ') !== ' ';
+      const bOn = (bot[x] ?? ' ') !== ' ';
+      if (tOn && bOn) line += '█';
+      else if (tOn) line += '▀';
+      else if (bOn) line += '▄';
+      else line += ' ';
+    }
+    out.push(line.replace(/\s+$/, ''));
+  }
+  return out;
+}
+
+const WIDE_TITLE = renderHalfBlockText('LocalWriteAgent-MCP');
+const COMPACT_TITLE = renderHalfBlockText('LocalWrite');
 
 // Blue -> Light Blue gradient with cool gray/silver highlights
 const GRADIENT_STOPS: ReadonlyArray<readonly [number, number, number]> = [
@@ -43,8 +220,10 @@ function colorAt(t: number): string {
 }
 
 export function getTitleLines(maxWidth: number): string[] {
-  if (maxWidth >= WIDE_TITLE[0]!.length + 4) return WIDE_TITLE;
-  if (maxWidth >= COMPACT_TITLE[0]!.length + 2) return COMPACT_TITLE;
+  const wideLen = Math.max(...WIDE_TITLE.map((l) => l.length));
+  if (maxWidth >= wideLen + 4) return WIDE_TITLE;
+  const compactLen = Math.max(...COMPACT_TITLE.map((l) => l.length));
+  if (maxWidth >= compactLen + 2) return COMPACT_TITLE;
   return ['LocalWriteAgent-MCP'];
 }
 
@@ -72,7 +251,6 @@ export function renderUbuntuLoading(frame: number, label = 'Loading...'): string
   const dots: string[] = [];
   for (let i = 0; i < totalDots; i++) {
     const isLit = active < totalDots ? i <= active : i > active - totalDots;
-    // Red (#ef4444) <-> White (#ffffff)
     dots.push(isLit ? '\x1b[38;2;255;255;255m●\x1b[0m' : '\x1b[38;2;239;68;68m●\x1b[0m');
   }
   return `\x1b[1;38;2;226;232;240m${label}\x1b[0m  ${dots.join(' ')}`;
