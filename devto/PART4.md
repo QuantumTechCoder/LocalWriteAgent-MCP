@@ -1,11 +1,11 @@
 ---
-title: "LocalWriteAgent-MCP Part 4: Fail-Closed Tool Receipts & Post-Apply Race Guards"
+title: "LocalWriteAgent-MCP Part 4: Full-Screen TUI, Clickable Confirmations & Fail-Closed Receipts"
 published: false
 series: "LocalWriteAgent-MCP"
 tags: showdev, discuss, mcp, security
 ---
 
-Following [Part 3](https://dev.to/necoz/localwriteagent-mcp-part-3-closing-the-split-view-relay-gap-snapshot-drift-protection-1605), **@obsidianstudio** left a sharp security review in the comments pointing out three edge cases in our bound-session `tools/list` forwarding and `--opencode-review` drift guard. All three are now shipped in `npx localwriteagent@2.1.2`:
+Following [Part 3](https://dev.to/necoz/localwriteagent-mcp-part-3-closing-the-split-view-relay-gap-snapshot-drift-protection-1605), **@obsidianstudio** left a sharp security review in the comments pointing out three edge cases in our bound-session `tools/list` forwarding and `--opencode-review` drift guard. All three are now shipped alongside a major **v3.0.0 TUI upgrade** in `npx localwriteagent@3.0.0`:
 
 ---
 
@@ -39,8 +39,19 @@ In `agent/src/opencode/review.ts`:
 
 ---
 
+## 4. Major Upgrade (`v3.0.0`): Full-Screen TUI with Clickable Buttons
+
+Typing `y`/`n`/`a` into raw scrolling terminal output gets messy fast once diffs and OpenCode logs start flowing. `npx localwriteagent@3.0.0` replaces the plain CLI with a responsive, full-screen TUI (`agent/src/tui/`):
+
+- **Animated Intro & Loading Screen (min. 2s):** Big blue-to-light-blue gradient `LocalWriteAgent-MCP` block title dropping into place, punchline, and Ubuntu-style red/white `Loading...` dots while generating your key and initializing.
+- **Fullscreen Detection & Auto-Maximize:** Detects non-fullscreen terminals during loading, prompts to switch, and auto-maximizes cleanly right before the main workspace appears — with full `resize` handling so borders never break.
+- **Startup OpenCode Prompt + Auto-Token:** Click `[ Yes ]` or `[ No ]` on startup to enable OpenCode; if `Yes`, LocalWriteAgent auto-generates your 48-character `LOCALWRITEAGENT_OPENCODE_TOKEN` and displays it in the header.
+- **Clickable Confirmation Buttons:** Mouse-click (SGR mouse tracking), arrow-key + Enter, or press shortcut keys on `[ Allow Once ]`, `[ Always ]`, `[ Confirm Delete ]`, and `[ Deny ]` buttons in the bottom action dock.
+
+---
+
 ## Try It Out
 
 - **GitHub:** [QuantumTechCoder/LocalWriteAgent-MCP](https://github.com/QuantumTechCoder/LocalWriteAgent-MCP)
-- **CLI (npm):** `npx localwriteagent@2.1.2`
+- **CLI (npm):** `npx localwriteagent@3.0.0`
 - **Suggestion Credit:** Thanks to **@obsidianstudio** for the security review on Part 3!

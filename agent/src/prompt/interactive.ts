@@ -1,5 +1,32 @@
 import readline from 'node:readline';
 import chalk from 'chalk';
+import { tuiApp, type TuiButton } from '../tui/app.js';
+
+function buttonsForAsk(question: string): TuiButton[] {
+  const lower = question.toLowerCase();
+  if (lower.includes('[a]lways')) {
+    return [
+      { label: 'Allow Once (y)', value: 'y', shortcut: 'y', tone: 'primary' },
+      { label: 'Always (a)', value: 'a', shortcut: 'a', tone: 'neutral' },
+      { label: 'Deny (n)', value: 'n', shortcut: 'n', tone: 'danger' },
+    ];
+  }
+  return [
+    { label: 'Yes (y)', value: 'y', shortcut: 'y', tone: 'primary' },
+    { label: 'No (n)', value: 'n', shortcut: 'n', tone: 'danger' },
+  ];
+}
+
+function buttonsForChoices(choices: string[]): TuiButton[] {
+  return choices.map((c) => {
+    const up = c.toUpperCase();
+    if (up === 'Y') return { label: 'Allow (Y)', value: 'Y', shortcut: 'y', tone: 'primary' };
+    if (up === 'N') return { label: 'Deny (N)', value: 'N', shortcut: 'n', tone: 'danger' };
+    if (up === 'O') return { label: 'Once (O)', value: 'O', shortcut: 'o', tone: 'primary' };
+    if (up === 'S') return { label: 'Session (S)', value: 'S', shortcut: 's', tone: 'neutral' };
+    return { label: up, value: up, shortcut: up[0]?.toLowerCase(), tone: 'neutral' };
+  });
+}
 
 interface QueueItem {
   id?: string | number;
@@ -31,6 +58,11 @@ class PromptQueue {
         },
         task: async () => {
           if (aborted) return;
+          if (tuiApp.isActive()) {
+            const answer = await tuiApp.askButtons(question, buttonsForAsk(question), requestId);
+            if (!aborted) resolve(answer.trim());
+            return;
+          }
           const rl = readline.createInterface({
             input: process.stdin,
             output: process.stdout,
@@ -66,6 +98,25 @@ class PromptQueue {
     if (this.mockResponse !== null) {
       return this.mockResponse.toUpperCase();
     }
+    if (tuiApp.isActive()) {
+      return await new Promise<string>((resolve, reject) => {
+        let aborted = false;
+        const item: QueueItem = {
+          id: requestId,
+          abort: () => {
+            aborted = true;
+            tuiApp.cancelPrompt(requestId ?? '');
+            reject(new Error('REQUEST_CANCELLED'));
+          },
+          task: async () => {
+            if (aborted) return;
+            const picked = await tuiApp.askButtons(promptMessage, buttonsForChoices(choices), requestId);
+            if (!aborted) resolve(picked.toUpperCase());
+          },
+        };
+        this.enqueue(item);
+      });
+    }
     const formattedChoices = choices.map((c) => c.toUpperCase());
     while (true) {
       const response = await this.ask(promptMessage, requestId);
@@ -85,6 +136,7 @@ class PromptQueue {
   }
 
   public cancel(requestId: string | number): void {
+    tuiApp.cancelPrompt(requestId);
     // 1. Cancel if currently executing
     if (this.currentItem && this.currentItem.id === requestId) {
       if (this.currentItem.abort) {

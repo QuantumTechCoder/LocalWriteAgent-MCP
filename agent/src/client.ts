@@ -7,6 +7,7 @@ import {
 } from './security/toolManifest.js';
 import { openCodeError } from './opencode/tools.js';
 import { verifyOpenCodeManifest, verifyOpenCodeTestsManifest } from './opencode/manifest.js';
+import { tuiApp } from './tui/app.js';
 
 export interface TunnelClientOptions {
   relayUrl: string;
@@ -61,6 +62,7 @@ export class TunnelClient {
 
     this.ws.on('open', () => {
       this.reconnectAttempt = 0;
+      tuiApp.setStatus({ relayConnected: true });
       console.log(chalk.bold.green(`✔ Connected to relay! Tunnel is active.`));
       console.log(chalk.dim(`Waiting for tool invocations from Claude...\n`));
     });

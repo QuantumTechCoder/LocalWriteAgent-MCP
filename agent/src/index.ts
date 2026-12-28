@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 
+import { randomBytes } from 'node:crypto';
 import { createInterface } from 'node:readline/promises';
 import chalk from 'chalk';
 import { parseCliArgs } from './config.js';
@@ -8,13 +9,14 @@ import { SandboxManager } from './security/sandbox.js';
 import { PermissionEngine } from './security/permissions.js';
 import { RpcHandler } from './rpcHandler.js';
 import { TunnelClient } from './client.js';
-import { loadOpenCodeConfig } from './opencode/config.js';
+import { loadOpenCodeConfig, validateOpenCodeConfig, type OpenCodeConfig } from './opencode/config.js';
 import { OpenCodeServerManager } from './opencode/server-manager.js';
 import { OpenCodeSessionTools } from './opencode/session-tools.js';
 import { DockerWorker } from './opencode/docker-worker.js';
 import { reviewAndApply } from './opencode/review.js';
 import { SessionStore } from './opencode/session-store.js';
 import { resolveWorkspace } from './opencode/workspace-guard.js';
+import { tuiApp } from './tui/app.js';
 
 function printBanner(sessionKey: string, dir: string, autoApprove: boolean, relayUrl: string): void {
   const line = '═'.repeat(66);
@@ -39,6 +41,31 @@ async function resolveExistingOpenCodeServer(openCode: OpenCodeServerManager): P
   if (!process.stdin.isTTY || !process.stdout.isTTY) return;
   const existing = await openCode.detectExistingServer();
   if (!existing) return;
+
+  if (tuiApp.isActive()) {
+    const choice = await tuiApp.askButtons(
+      'An OpenCode server (opencode serve) is already running on your system. Choose an action:',
+      [
+        { label: '1. Kill Existing & Open New', value: '1', shortcut: '1', tone: 'danger' },
+        { label: '2. Use Existing Server Token', value: '2', shortcut: '2', tone: 'primary' },
+      ],
+    );
+    if (choice === '1') {
+      await openCode.killExistingServer(existing);
+      console.log(chalk.green('Killed existing OpenCode server. Starting a new LocalWriteAgent-owned server...'));
+      await openCode.health();
+      return;
+    }
+    const targetUrl = existing.url ?? (await tuiApp.askText('Enter OpenCode server URL (default http://127.0.0.1:4096):') || 'http://127.0.0.1:4096');
+    while (true) {
+      const token = await tuiApp.askText('Please enter the opencode token of the currently running opencode server:', true);
+      if (token && await openCode.useExternalServer(targetUrl, token)) {
+        console.log(chalk.green(`Connected to existing OpenCode server at ${targetUrl}.`));
+        return;
+      }
+      console.log(chalk.red('Invalid OpenCode token or server unreachable. Please try again.'));
+    }
+  }
 
   const rl = createInterface({ input: process.stdin, output: process.stdout });
   try {
@@ -106,22 +133,80 @@ async function main(): Promise<void> {
   // Initialize sandbox and permission engine (default: safe diff review; unrestricted only with --yes)
   const sandbox = new SandboxManager(options.dir);
   const permissions = new PermissionEngine(sandbox, options.autoApprove);
+  const isInteractiveTty = Boolean(process.stdin.isTTY && process.stdout.isTTY);
+
   let openCode: OpenCodeServerManager | undefined;
   let openCodeSessions: OpenCodeSessionTools | undefined;
-  try {
-    const config = loadOpenCodeConfig();
-    if (config.enabled) {
-      openCode = new OpenCodeServerManager(config);
-      await resolveExistingOpenCodeServer(openCode);
-      openCodeSessions = new OpenCodeSessionTools(config, openCode, sessionKey);
-    }
-  } catch (error) {
-    console.error(chalk.yellow(`OpenCode disabled: ${(error as Error).message}`));
-  }
-  const rpcHandler = new RpcHandler(sandbox, permissions, openCode, openCodeSessions);
+  let opencodeToken: string | undefined;
+  let loadedConfig: OpenCodeConfig | undefined;
 
-  // Print startup banner
-  printBanner(process.stdout.isTTY ? sessionKey : '[hidden]', sandbox.getCanonicalCwd(), options.autoApprove, options.relay);
+  if (isInteractiveTty) {
+    tuiApp.start();
+    await tuiApp.playIntroAndLoad(async () => {
+      try {
+        loadedConfig = loadOpenCodeConfig();
+      } catch {
+        loadedConfig = undefined;
+      }
+    }, 2000);
+
+    tuiApp.setStatus({
+      version: '3.0.0',
+      sessionKey,
+      workingDir: sandbox.getCanonicalCwd(),
+      autoApprove: options.autoApprove,
+      relayUrl: options.relay,
+      relayConnected: false,
+      opencodeEnabled: false,
+    });
+
+    const wantOpenCode = await tuiApp.askButtons(
+      'Start OpenCode integration for delegated multi-file tasks?',
+      [
+        { label: 'Yes (Start OpenCode)', value: 'yes', shortcut: 'y', tone: 'primary' },
+        { label: 'No (File Tools Only)', value: 'no', shortcut: 'n', tone: 'neutral' },
+      ],
+    );
+
+    if (wantOpenCode === 'yes') {
+      try {
+        const base = loadedConfig ?? loadOpenCodeConfig();
+        const cwd = sandbox.getCanonicalCwd();
+        const dirs = base.allowedDirectories.includes(cwd)
+          ? base.allowedDirectories
+          : [...base.allowedDirectories, cwd];
+        const effective = validateOpenCodeConfig({
+          ...base,
+          enabled: true,
+          dockerTasks: base.dockerTasks ?? false,
+          allowedDirectories: dirs,
+        });
+        const envToken = process.env.LOCALWRITEAGENT_OPENCODE_TOKEN;
+        opencodeToken = envToken && /^[A-Za-z0-9_-]{43,128}$/.test(envToken)
+          ? envToken
+          : randomBytes(36).toString('base64url');
+        openCode = new OpenCodeServerManager(effective);
+        await resolveExistingOpenCodeServer(openCode);
+        openCodeSessions = new OpenCodeSessionTools(effective, openCode, sessionKey, opencodeToken);
+        tuiApp.setStatus({ opencodeEnabled: true, opencodeToken, opencodeStatus: 'Ready' });
+      } catch (error) {
+        console.error(chalk.yellow(`OpenCode disabled: ${(error as Error).message}`));
+      }
+    }
+  } else {
+    try {
+      const config = loadOpenCodeConfig();
+      if (config.enabled) {
+        openCode = new OpenCodeServerManager(config);
+        openCodeSessions = new OpenCodeSessionTools(config, openCode, sessionKey);
+      }
+    } catch (error) {
+      console.error(chalk.yellow(`OpenCode disabled: ${(error as Error).message}`));
+    }
+    printBanner(process.stdout.isTTY ? sessionKey : '[hidden]', sandbox.getCanonicalCwd(), options.autoApprove, options.relay);
+  }
+
+  const rpcHandler = new RpcHandler(sandbox, permissions, openCode, openCodeSessions);
 
   // Initialize and connect tunnel
   const client = new TunnelClient({
@@ -137,6 +222,7 @@ async function main(): Promise<void> {
   const shutdown = async () => {
     if (shuttingDown) return;
     shuttingDown = true;
+    tuiApp.stop();
     console.log(chalk.dim('\nExiting LocalWriteAgent-MCP listener...'));
     client.close();
     await openCode?.stop();
