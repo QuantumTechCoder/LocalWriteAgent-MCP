@@ -1,5 +1,6 @@
 import util from 'node:util';
 import { colorizeGradientLine, getTitleLines, renderUbuntuLoading } from './asciiTitle.js';
+import { copyToClipboard } from './clipboard.js';
 import { isTerminalFullscreen, maximizeTerminal } from './fullscreen.js';
 
 export interface TuiButton {
@@ -13,7 +14,7 @@ interface HitBox {
   row: number; // 1-based terminal row
   colStart: number; // 1-based terminal column
   colEnd: number; // 1-based inclusive
-  index: number;
+  action: { kind: 'button'; index: number } | { kind: 'copy' };
 }
 
 interface ActivePrompt {
@@ -37,10 +38,14 @@ export interface TuiStatus {
   relayConnected: boolean;
   opencodeEnabled: boolean;
   opencodeToken?: string;
+  opencodeModel?: string;
   opencodeStatus?: string;
 }
 
 const ANSI_RE = /\x1b\[[0-9;]*[A-Za-z]/g;
+const RST = '\x1b[0m';
+const BORDER_MUTED = '\x1b[38;2;63;63;70m';   // #3f3f46
+const BORDER_ACCENT = '\x1b[38;2;59;130;246m'; // #3b82f6
 
 function stripAnsi(text: string): string {
   return text.replace(ANSI_RE, '');
@@ -68,7 +73,6 @@ function wrapPlainLine(line: string, maxWidth: number): string[] {
   if (maxWidth <= 4) return [line.slice(0, Math.max(1, maxWidth))];
   const clean = line.replace(/\r/g, '');
   if (visibleLength(clean) <= maxWidth) return [clean];
-  // Wrap plain text safely without splitting ANSI escapes mid-token
   const plain = stripAnsi(clean);
   const out: string[] = [];
   for (let i = 0; i < plain.length; i += maxWidth) {
@@ -77,13 +81,19 @@ function wrapPlainLine(line: string, maxWidth: number): string[] {
   return out.length ? out : [''];
 }
 
+function pill(text: string, bgRgb: readonly [number, number, number], fgRgb: readonly [number, number, number]): string {
+  return `\x1b[1;48;2;${bgRgb[0]};${bgRgb[1]};${bgRgb[2]};38;2;${fgRgb[0]};${fgRgb[1]};${fgRgb[2]}m ${text} ${RST}`;
+}
+
 export class TuiApp {
   private active = false;
   private screen: 'intro' | 'main' = 'main';
   private logs: string[] = [];
-  private scrollOffset = 0; // 0 = pinned to bottom
+  private scrollOffset = 0;
   private prompt: ActivePrompt | null = null;
   private hitBoxes: HitBox[] = [];
+  private copyFlashTimer?: ReturnType<typeof setTimeout>;
+  private copiedFlash = false;
   private status: TuiStatus = {
     version: '3.0.0',
     sessionKey: '----------',
@@ -114,13 +124,14 @@ export class TuiApp {
     process.stdout.on('resize', this.onResizeBound);
 
     console.log = (...args: unknown[]) => this.pushLog(util.format(...args));
-    console.warn = (...args: unknown[]) => this.pushLog(`\x1b[33m${util.format(...args)}\x1b[0m`);
-    console.error = (...args: unknown[]) => this.pushLog(`\x1b[31m${util.format(...args)}\x1b[0m`);
+    console.warn = (...args: unknown[]) => this.pushLog(`\x1b[38;2;250;204;21m${util.format(...args)}${RST}`);
+    console.error = (...args: unknown[]) => this.pushLog(`\x1b[38;2;248;113;113m${util.format(...args)}${RST}`);
   }
 
   public stop(): void {
     if (!this.active) return;
     this.active = false;
+    if (this.copyFlashTimer) clearTimeout(this.copyFlashTimer);
     console.log = this.origLog;
     console.warn = this.origWarn;
     console.error = this.origError;
@@ -141,8 +152,7 @@ export class TuiApp {
   }
 
   public pushLog(message: string): void {
-    const lines = message.split('\n');
-    for (const line of lines) {
+    for (const line of message.split('\n')) {
       this.logs.push(line);
     }
     if (this.logs.length > 1000) {
@@ -151,7 +161,27 @@ export class TuiApp {
     if (this.active && this.screen === 'main') this.render();
   }
 
-  public async playIntroAndLoad(work: () => Promise<void>, minDurationMs = 2000): Promise<void> {
+  private formatSessionClipboardText(): string {
+    return [
+      `Session Key: ${this.status.sessionKey}`,
+      `OpenCode Key: ${this.status.opencodeEnabled ? (this.status.opencodeToken ?? 'N/A') : 'Disabled'}`,
+      `OpenCode Model: ${this.status.opencodeEnabled ? (this.status.opencodeModel ?? 'Default') : 'Disabled'}`,
+      `Folder Path: ${this.status.workingDir}`,
+    ].join('\n');
+  }
+
+  private async triggerCopySessionInfo(): Promise<void> {
+    await copyToClipboard(this.formatSessionClipboardText());
+    this.copiedFlash = true;
+    if (this.copyFlashTimer) clearTimeout(this.copyFlashTimer);
+    this.copyFlashTimer = setTimeout(() => {
+      this.copiedFlash = false;
+      this.render();
+    }, 2500);
+    this.render();
+  }
+
+  public async playIntroAndLoad(work: () => Promise<void>, postAnimHoldMs = 2000): Promise<void> {
     if (!this.active) {
       await work();
       return;
@@ -161,6 +191,11 @@ export class TuiApp {
     let dropStep = 0;
     let fullscreenOk = await isTerminalFullscreen();
     let loadingStatus = 'Initializing secure session...';
+    let workDone = false;
+    const workPromise = work().then(() => {
+      workDone = true;
+      loadingStatus = 'Ready! Launching workspace...';
+    });
 
     const drawIntro = () => {
       const cols = process.stdout.columns ?? 80;
@@ -171,7 +206,7 @@ export class TuiApp {
       const loader = renderUbuntuLoading(frame, loadingStatus);
       const fsHint = fullscreenOk
         ? '\x1b[38;2;74;222;128m✔ Fullscreen active\x1b[0m'
-        : '\x1b[38;2;250;204;21mTip: Switch to fullscreen (F11 / Alt+Enter) — auto-maximizing before launch...\x1b[0m';
+        : '\x1b[38;2;250;204;21mTip: Switch to fullscreen (F11 / Alt+Enter) — auto-maximizing when ready...\x1b[0m';
 
       const blockHeight = titleLines.length + 6;
       const topPad = Math.max(1, Math.floor((rows - blockHeight) / 2));
@@ -179,7 +214,6 @@ export class TuiApp {
       let buf = '\x1b[2J\x1b[H';
       for (let i = 0; i < topPad; i++) buf += '\n';
 
-      // Falling title animation: render visible lines anchored to bottom of title slot
       const emptyAbove = titleLines.length - visibleCount;
       for (let i = 0; i < emptyAbove; i++) buf += '\n';
       for (let i = 0; i < visibleCount; i++) {
@@ -196,32 +230,36 @@ export class TuiApp {
       process.stdout.write(buf);
     };
 
-    drawIntro();
-    const timer = setInterval(() => {
-      frame++;
-      dropStep++;
-      drawIntro();
-    }, 115);
-
     const fsChecker = setInterval(() => {
       void isTerminalFullscreen().then((ok) => {
         fullscreenOk = ok;
       });
     }, 500);
 
+    const timer = setInterval(() => {
+      frame++;
+      dropStep++;
+      drawIntro();
+    }, 110);
+
     try {
+      drawIntro();
+      // Phase 1: Wait until the falling title animation finishes all lines
+      const totalTitleLines = getTitleLines(process.stdout.columns ?? 80).length;
+      while (dropStep < totalTitleLines) {
+        await new Promise<void>((r) => setTimeout(r, 90));
+      }
+      // Phase 2: Start the guaranteed 2-second hold AFTER title animation finished (and wait for work)
       await Promise.all([
-        new Promise<void>((resolve) => setTimeout(resolve, minDurationMs)),
-        work().then(() => {
-          loadingStatus = 'Ready! Launching workspace...';
-        }),
+        new Promise<void>((r) => setTimeout(r, postAnimHoldMs)),
+        workDone ? Promise.resolve() : workPromise,
       ]);
     } finally {
       clearInterval(timer);
       clearInterval(fsChecker);
     }
 
-    // Blank out intro screen, auto-maximize if not fullscreen, then switch to main TUI
+    // Blank out intro, auto-maximize if not fullscreen, then render modern main TUI
     process.stdout.write('\x1b[2J\x1b[H');
     if (!await isTerminalFullscreen()) {
       await maximizeTerminal();
@@ -275,8 +313,8 @@ export class TuiApp {
     if (this.prompt && this.prompt.id === requestId) {
       const p = this.prompt;
       this.prompt = null;
-      this.hitBoxes = [];
-      this.pushLog('\x1b[31m⛔ Prompt cancelled due to relay timeout / cancellation.\x1b[0m');
+      this.hitBoxes = this.hitBoxes.filter((h) => h.action.kind === 'copy');
+      this.pushLog(`\x1b[38;2;248;113;113m⛔ Prompt cancelled due to relay timeout / cancellation.${RST}`);
       p.reject(new Error('REQUEST_CANCELLED'));
       return true;
     }
@@ -286,13 +324,11 @@ export class TuiApp {
   private handleInput(chunk: Buffer): void {
     const str = chunk.toString('utf8');
 
-    // Ctrl+C always exits cleanly
     if (str === '\x03') {
       process.emit('SIGINT', 'SIGINT');
       return;
     }
 
-    // SGR mouse events: \x1b[<btn;col;rowM (press) or m (release)
     const mouseRe = /\x1b\[<(\d+);(\d+);(\d+)([Mm])/g;
     let match: RegExpExecArray | null;
     let handledMouse = false;
@@ -303,7 +339,6 @@ export class TuiApp {
       const row = Number(match[3]);
       const action = match[4];
 
-      // Mouse wheel up (64) / down (65)
       if (btn === 64 && action === 'M') {
         this.scrollOffset = Math.min(Math.max(0, this.logs.length - 5), this.scrollOffset + 3);
         this.render();
@@ -315,12 +350,17 @@ export class TuiApp {
         continue;
       }
 
-      // Left-click press on button hitbox
-      if (btn === 0 && action === 'M' && this.prompt?.kind === 'buttons') {
+      if (btn === 0 && action === 'M') {
         const hit = this.hitBoxes.find((h) => h.row === row && col >= h.colStart && col <= h.colEnd);
         if (hit) {
-          this.resolveButton(hit.index);
-          return;
+          if (hit.action.kind === 'copy') {
+            void this.triggerCopySessionInfo();
+            return;
+          }
+          if (this.prompt?.kind === 'buttons') {
+            this.resolveButton(hit.action.index);
+            return;
+          }
         }
       }
     }
@@ -343,6 +383,10 @@ export class TuiApp {
           return;
         }
         const lower = str.trim().toLowerCase();
+        if (lower === 'c') {
+          void this.triggerCopySessionInfo();
+          return;
+        }
         if (lower.length === 1) {
           const idx = this.prompt.buttons.findIndex(
             (b) => (b.shortcut ?? b.value).toLowerCase() === lower || b.value.toLowerCase() === lower,
@@ -374,7 +418,10 @@ export class TuiApp {
       return;
     }
 
-    // Main viewport scrolling when no prompt is active
+    if (str.trim().toLowerCase() === 'c') {
+      void this.triggerCopySessionInfo();
+      return;
+    }
     if (str === '\x1b[A' || str === '\x1b[5~') {
       this.scrollOffset = Math.min(Math.max(0, this.logs.length - 5), this.scrollOffset + 3);
       this.render();
@@ -390,92 +437,143 @@ export class TuiApp {
     if (!chosen) return;
     const p = this.prompt;
     this.prompt = null;
-    this.hitBoxes = [];
-    this.pushLog(`\x1b[2m  → Selected: ${chosen.label}\x1b[0m`);
+    this.pushLog(`\x1b[38;2;148;163;184m  → Selected: ${chosen.label}${RST}`);
     p.resolve(chosen.value);
   }
 
   public render(): void {
     if (!this.active || this.screen !== 'main') return;
-    const cols = Math.max(40, process.stdout.columns ?? 80);
-    const rows = Math.max(16, process.stdout.rows ?? 24);
+    const cols = Math.max(50, process.stdout.columns ?? 80);
+    const rows = Math.max(18, process.stdout.rows ?? 24);
     const inner = cols - 4;
+    this.hitBoxes = [];
 
-    const borderTop = `\x1b[38;2;59;130;246m╔${'═'.repeat(cols - 2)}╗\x1b[0m`;
-    const borderMid = `\x1b[38;2;59;130;246m╠${'═'.repeat(cols - 2)}╣\x1b[0m`;
-    const borderBot = `\x1b[38;2;59;130;246m╚${'═'.repeat(cols - 2)}╝\x1b[0m`;
-    const boxRow = (content: string) =>
-      `\x1b[38;2;59;130;246m║\x1b[0m ${padRightVisible(content, inner)} \x1b[38;2;59;130;246m║\x1b[0m`;
+    const cardTop = (title?: string, accent = false) => {
+      const b = accent ? BORDER_ACCENT : BORDER_MUTED;
+      if (!title) return `${b}╭${'─'.repeat(cols - 2)}╮${RST}`;
+      const label = ` ${title} `;
+      const dashCount = Math.max(0, cols - 4 - label.length);
+      return `${b}╭─\x1b[1;38;2;147;197;253m${label}${b}${'─'.repeat(dashCount)}─╮${RST}`;
+    };
+    const cardBot = (accent = false) => {
+      const b = accent ? BORDER_ACCENT : BORDER_MUTED;
+      return `${b}╰${'─'.repeat(cols - 2)}╯${RST}`;
+    };
+    const cardRow = (content: string, accent = false, bg = '') => {
+      const b = accent ? BORDER_ACCENT : BORDER_MUTED;
+      return `${b}│${RST}${bg} ${padRightVisible(content, inner)} ${RST}${b}│${RST}`;
+    };
 
-    const connBadge = this.status.relayConnected
-      ? '\x1b[1;38;2;74;222;128m● CONNECTED\x1b[0m'
-      : '\x1b[1;38;2;250;204;21m● CONNECTING\x1b[0m';
-    const modeBadge = this.status.autoApprove
-      ? '\x1b[1;38;2;248;113;113mUNRESTRICTED (--yes)\x1b[0m'
-      : '\x1b[1;38;2;74;222;128mSAFE EDIT REVIEW\x1b[0m';
-    const ocBadge = this.status.opencodeEnabled
-      ? `\x1b[1;38;2;96;165;250mOpenCode: ON\x1b[0m${this.status.opencodeStatus ? ` (${this.status.opencodeStatus})` : ''}`
-      : '\x1b[2mOpenCode: OFF\x1b[0m';
+    // --- 1. Modern Top Status Card ---
+    const brand = `\x1b[1;38;2;96;165;250m◆ LocalWriteAgent-MCP${RST} \x1b[38;2;113;113;122mv${this.status.version}${RST}`;
+    const connPill = this.status.relayConnected
+      ? pill('● CONNECTED', [20, 83, 45], [134, 239, 172])
+      : pill('◌ CONNECTING', [113, 63, 18], [253, 224, 71]);
+    const modePill = this.status.autoApprove
+      ? pill('UNRESTRICTED', [127, 29, 29], [254, 202, 202])
+      : pill('SAFE REVIEW', [30, 58, 138], [191, 219, 254]);
+    const copyBtn = this.copiedFlash
+      ? pill('✔ Copied!', [22, 101, 52], [240, 253, 244])
+      : pill('⎘ Copy Session Info (c)', [39, 39, 42], [228, 228, 231]);
 
-    const dirDisplay = this.status.workingDir.length > Math.max(20, inner - 36)
-      ? '...' + this.status.workingDir.slice(-Math.max(17, inner - 39))
+    const leftTop = `${brand}  ${connPill} ${modePill}`;
+    const gap = Math.max(1, inner - visibleLength(leftTop) - visibleLength(copyBtn));
+    const topLineContent = `${leftTop}${' '.repeat(gap)}${copyBtn}`;
+    // Row 2 (1-based) is the top bar content row inside the top card
+    const copyColStart = 3 + visibleLength(leftTop) + gap;
+    this.hitBoxes.push({
+      row: 2,
+      colStart: copyColStart,
+      colEnd: copyColStart + visibleLength(copyBtn) - 1,
+      action: { kind: 'copy' },
+    });
+
+    const dirLimit = Math.max(16, inner - 42);
+    const dirText = this.status.workingDir.length > dirLimit
+      ? '...' + this.status.workingDir.slice(-(dirLimit - 3))
       : this.status.workingDir;
 
+    const sessionLine = `\x1b[38;2;161;161;170mSession Key:${RST} \x1b[1;38;2;74;222;128m${this.status.sessionKey}${RST}   \x1b[38;2;161;161;170mFolder:${RST} \x1b[38;2;228;228;231m${dirText}${RST}`;
+    const ocLine = this.status.opencodeEnabled
+      ? `\x1b[38;2;161;161;170mOpenCode:${RST} ${pill('ON', [30, 58, 138], [147, 197, 253])}  \x1b[38;2;161;161;170mModel:${RST} \x1b[38;2;226;232;240m${this.status.opencodeModel ?? 'Default'}${RST}  \x1b[38;2;161;161;170mToken:${RST} \x1b[38;2;125;211;252m${this.status.opencodeToken ?? ''}${RST}`
+      : `\x1b[38;2;161;161;170mOpenCode:${RST} \x1b[38;2;113;113;122mDisabled (File Tools Only)${RST}`;
+
     const headerLines = [
-      borderTop,
-      boxRow(`\x1b[1;38;2;147;197;253mLocalWriteAgent-MCP v${this.status.version}\x1b[0m   ${connBadge}   ${modeBadge}`),
-      boxRow(`\x1b[1mSession Key:\x1b[0m \x1b[1;38;2;74;222;128m${this.status.sessionKey}\x1b[0m   \x1b[1mDir:\x1b[0m ${dirDisplay}`),
-      boxRow(`${ocBadge}${this.status.opencodeToken ? `   \x1b[1mOpenCode Token:\x1b[0m \x1b[38;2;125;211;252m${this.status.opencodeToken}\x1b[0m` : ''}`),
-      borderMid,
+      cardTop(undefined, true),
+      cardRow(topLineContent, true, '\x1b[48;2;15;23;42m'),
+      cardRow(sessionLine, true),
+      cardRow(ocLine, true),
+      cardBot(true),
     ];
 
-    // Footer (action dock)
-    this.hitBoxes = [];
-    const footerLines: string[] = [borderMid];
+    // --- 2. Bottom Action / Confirmation Dock ---
     const activePrompt = this.prompt;
+    const footerContentRows: string[] = [];
+    const buttonRowsMeta: Array<{ rowOffsetInFooter: number; hitboxes: Array<{ colStart: number; colEnd: number; index: number }> }> = [];
+
     if (activePrompt) {
       const qWrapped = wrapPlainLine(stripAnsi(activePrompt.question), inner);
       for (const line of qWrapped.slice(-3)) {
-        footerLines.push(boxRow(`\x1b[1;38;2;250;204;21m${line}\x1b[0m`));
+        footerContentRows.push(cardRow(`\x1b[1;38;2;253;224;71m${line}${RST}`, true));
       }
       if (activePrompt.kind === 'buttons') {
-        const buttonRowIndex = rows - 2; // 1-based row where buttons will sit (above borderBot)
-        let btnLine = '';
-        let cursorCol = 3; // after "║ "
+        // Wrap buttons cleanly onto multiple rows if terminal is narrow
+        let currentLine = '';
+        let currentCol = 3;
+        let currentHits: Array<{ colStart: number; colEnd: number; index: number }> = [];
+
+        const flushBtnRow = () => {
+          const rowOffset = footerContentRows.length;
+          footerContentRows.push(cardRow(currentLine.trimEnd(), true));
+          buttonRowsMeta.push({ rowOffsetInFooter: rowOffset, hitboxes: currentHits });
+          currentLine = '';
+          currentCol = 3;
+          currentHits = [];
+        };
+
         activePrompt.buttons.forEach((btn, idx) => {
           const selected = idx === activePrompt.selectedIndex;
-          const text = ` ${btn.label} `;
-          let styled: string;
-          if (selected) {
-            const bg = btn.tone === 'danger' ? '\x1b[41;97;1m' : '\x1b[44;97;1m';
-            styled = `${bg}${text}\x1b[0m`;
-          } else {
-            const fg = btn.tone === 'danger' ? '\x1b[38;2;248;113;113m' : '\x1b[38;2;147;197;253m';
-            styled = `${fg}[${text}]\x1b[0m`;
-          }
+          const styled = selected
+            ? pill(btn.label, btn.tone === 'danger' ? [220, 38, 38] : [37, 99, 235], [255, 255, 255])
+            : pill(btn.label, [39, 39, 42], btn.tone === 'danger' ? [252, 165, 165] : [191, 219, 254]);
           const visLen = visibleLength(styled);
-          this.hitBoxes.push({
-            row: buttonRowIndex,
-            colStart: cursorCol,
-            colEnd: cursorCol + visLen - 1,
-            index: idx,
-          });
-          btnLine += styled + '  ';
-          cursorCol += visLen + 2;
+          if (currentCol > 3 && currentCol - 3 + visLen > inner) {
+            flushBtnRow();
+          }
+          currentHits.push({ colStart: currentCol, colEnd: currentCol + visLen - 1, index: idx });
+          currentLine += styled + '  ';
+          currentCol += visLen + 2;
         });
-        footerLines.push(boxRow(btnLine.trimEnd()));
-        footerLines.push(boxRow('\x1b[2mClick any button, or use ←/→ + Enter, or press shortcut key • Ctrl+C to quit\x1b[0m'));
+        if (currentLine) flushBtnRow();
+
+        footerContentRows.push(cardRow('\x1b[38;2;113;113;122mClick any button • ←/→ + Enter • Shortcut key • c Copy Info • Ctrl+C Quit\x1b[0m', true));
       } else {
         const shown = activePrompt.masked ? '*'.repeat(activePrompt.textValue.length) : activePrompt.textValue;
-        footerLines.push(boxRow(`\x1b[38;2;125;211;252m> ${shown}█\x1b[0m`));
-        footerLines.push(boxRow('\x1b[2mType/paste token and press Enter • Ctrl+C to cancel\x1b[0m'));
+        footerContentRows.push(cardRow(`\x1b[38;2;125;211;252m> ${shown}█${RST}`, true));
+        footerContentRows.push(cardRow('\x1b[38;2;113;113;122mType/paste value and press Enter • Ctrl+C Cancel${RST}', true));
       }
     } else {
-      footerLines.push(boxRow('\x1b[2mWaiting for tool calls from Claude.ai... (↑/↓ or mouse wheel to scroll • Ctrl+C to quit)\x1b[0m'));
+      footerContentRows.push(cardRow('\x1b[38;2;113;113;122mIdle — waiting for Claude.ai tool calls • ↑/↓ or Wheel to scroll • c Copy Info • Ctrl+C Quit\x1b[0m', false));
     }
-    footerLines.push(borderBot);
 
-    const bodyHeight = Math.max(3, rows - headerLines.length - footerLines.length);
+    const footerLines = [
+      cardTop(activePrompt ? 'Action Required' : 'Controls', Boolean(activePrompt)),
+      ...footerContentRows,
+      cardBot(Boolean(activePrompt)),
+    ];
+
+    // Map button hitboxes to exact 1-based terminal rows
+    const footerStartRow = rows - footerLines.length + 1;
+    for (const meta of buttonRowsMeta) {
+      const absRow = footerStartRow + 1 + meta.rowOffsetInFooter;
+      for (const h of meta.hitboxes) {
+        this.hitBoxes.push({ row: absRow, colStart: h.colStart, colEnd: h.colEnd, action: { kind: 'button', index: h.index } });
+      }
+    }
+
+    // --- 3. Center Activity & Diff Card ---
+    const logCardOverhead = 2; // top + bottom border
+    const bodyHeight = Math.max(3, rows - headerLines.length - footerLines.length - logCardOverhead);
     const wrappedLogs: string[] = [];
     for (const raw of this.logs) {
       const clean = raw.replace(/\r/g, '');
@@ -492,13 +590,14 @@ export class TuiApp {
     const startIdx = Math.max(0, endIdx - bodyHeight);
     const visibleLogs = wrappedLogs.slice(startIdx, endIdx);
 
-    const bodyLines: string[] = [];
+    const logTitle = this.scrollOffset > 0 ? `Activity & Diffs (↑ ${this.scrollOffset} lines)` : 'Activity & Diffs';
+    const bodyLines: string[] = [cardTop(logTitle, false)];
     for (let i = 0; i < bodyHeight; i++) {
-      bodyLines.push(boxRow(visibleLogs[i] ?? ''));
+      bodyLines.push(cardRow(visibleLogs[i] ?? '', false));
     }
+    bodyLines.push(cardBot(false));
 
-    const fullFrame = '\x1b[H' + [...headerLines, ...bodyLines, ...footerLines].join('\n');
-    process.stdout.write(fullFrame);
+    process.stdout.write('\x1b[H' + [...headerLines, ...bodyLines, ...footerLines].join('\n'));
   }
 }
 

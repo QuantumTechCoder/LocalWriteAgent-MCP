@@ -9,6 +9,7 @@ import { SandboxManager } from './security/sandbox.js';
 import { PermissionEngine } from './security/permissions.js';
 import { RpcHandler } from './rpcHandler.js';
 import { TunnelClient } from './client.js';
+import { OpenCodeV2Backend } from './opencode/backend/v2.js';
 import { loadOpenCodeConfig, validateOpenCodeConfig, type OpenCodeConfig } from './opencode/config.js';
 import { OpenCodeServerManager } from './opencode/server-manager.js';
 import { OpenCodeSessionTools } from './opencode/session-tools.js';
@@ -94,6 +95,69 @@ async function resolveExistingOpenCodeServer(openCode: OpenCodeServerManager): P
   } finally {
     rl.close();
   }
+}
+
+async function pickOpenCodeModel(openCode: OpenCodeServerManager, config: OpenCodeConfig): Promise<{
+  provider: string | null;
+  model: string | null;
+  display: string;
+}> {
+  let discovered: Array<{ provider: string; model: string }> = [];
+  let defaultPair: { provider: string; model: string } | null = null;
+  try {
+    tuiApp.pushLog(chalk.dim('Checking available OpenCode models...'));
+    const conn = await openCode.ownedConnection();
+    if (conn) {
+      const backend = new OpenCodeV2Backend(conn.url, conn.password);
+      const res = await backend.listModels();
+      discovered = res.models;
+      defaultPair = res.default;
+    }
+  } catch {
+    // Fall back to default/custom prompt
+  }
+
+  const buttons = [
+    ...(defaultPair ? [{
+      label: `Default: ${defaultPair.provider}/${defaultPair.model}`,
+      value: `${defaultPair.provider}/${defaultPair.model}`,
+      tone: 'primary' as const,
+    }] : []),
+    ...discovered
+      .filter((m) => !defaultPair || m.provider !== defaultPair.provider || m.model !== defaultPair.model)
+      .slice(0, 6)
+      .map((m) => ({
+        label: `${m.provider}/${m.model}`,
+        value: `${m.provider}/${m.model}`,
+        tone: 'neutral' as const,
+      })),
+    { label: 'Enter Custom Model...', value: '__custom__', tone: 'neutral' as const },
+  ];
+
+  let picked = '';
+  if (buttons.length > 1) {
+    picked = await tuiApp.askButtons('Select which OpenCode model to use:', buttons);
+  } else {
+    picked = '__custom__';
+  }
+
+  if (picked === '__custom__') {
+    const custom = await tuiApp.askText('Enter OpenCode model as provider/model (e.g. opencode/deepseek-v4.1-flash-free, Enter for default):');
+    picked = custom.trim();
+  }
+
+  if (!picked) {
+    const p = config.defaultProvider;
+    const m = config.defaultModel;
+    return { provider: p, model: m, display: p && m ? `${p}/${m}` : (defaultPair ? `${defaultPair.provider}/${defaultPair.model}` : 'Default') };
+  }
+  const slash = picked.indexOf('/');
+  if (slash > 0 && slash < picked.length - 1) {
+    const provider = picked.slice(0, slash);
+    const model = picked.slice(slash + 1);
+    return { provider, model, display: `${provider}/${model}` };
+  }
+  return { provider: null, model: null, display: picked };
 }
 
 async function main(): Promise<void> {
@@ -187,8 +251,19 @@ async function main(): Promise<void> {
           : randomBytes(36).toString('base64url');
         openCode = new OpenCodeServerManager(effective);
         await resolveExistingOpenCodeServer(openCode);
-        openCodeSessions = new OpenCodeSessionTools(effective, openCode, sessionKey, opencodeToken);
-        tuiApp.setStatus({ opencodeEnabled: true, opencodeToken, opencodeStatus: 'Ready' });
+        const chosenModel = await pickOpenCodeModel(openCode, effective);
+        const finalConfig = validateOpenCodeConfig({
+          ...effective,
+          defaultProvider: chosenModel.provider ?? effective.defaultProvider,
+          defaultModel: chosenModel.model ?? effective.defaultModel,
+        });
+        openCodeSessions = new OpenCodeSessionTools(finalConfig, openCode, sessionKey, opencodeToken);
+        tuiApp.setStatus({
+          opencodeEnabled: true,
+          opencodeToken,
+          opencodeModel: chosenModel.display,
+          opencodeStatus: 'Ready',
+        });
       } catch (error) {
         console.error(chalk.yellow(`OpenCode disabled: ${(error as Error).message}`));
       }
