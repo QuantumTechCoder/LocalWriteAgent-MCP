@@ -171,7 +171,11 @@ function renderHalfBlockText(text: string): string[] {
 }
 
 const WIDE_TITLE = renderHalfBlockText('LocalWriteAgent-MCP');
-const COMPACT_TITLE = renderHalfBlockText('LocalWrite');
+const STACKED_TITLE = [
+  ...renderHalfBlockText('LocalWrite'),
+  '',
+  ...renderHalfBlockText('Agent-MCP'),
+];
 
 // Blue -> Light Blue gradient with cool gray/silver highlights
 const GRADIENT_STOPS: ReadonlyArray<readonly [number, number, number]> = [
@@ -203,8 +207,8 @@ function colorAt(t: number): string {
 export function getTitleLines(maxWidth: number): string[] {
   const wideLen = Math.max(...WIDE_TITLE.map((l) => l.length));
   if (maxWidth >= wideLen + 4) return WIDE_TITLE;
-  const compactLen = Math.max(...COMPACT_TITLE.map((l) => l.length));
-  if (maxWidth >= compactLen + 2) return COMPACT_TITLE;
+  const stackedLen = Math.max(...STACKED_TITLE.map((l) => l.length));
+  if (maxWidth >= stackedLen + 2) return STACKED_TITLE;
   return ['LocalWriteAgent-MCP'];
 }
 
