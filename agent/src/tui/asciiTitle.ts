@@ -240,7 +240,7 @@ function colorAt(t: number): string {
 
 export function getTitleLines(maxWidth: number): string[] {
   const wideLen = Math.max(...WIDE_TITLE.map((l) => l.length));
-  if (maxWidth >= wideLen + 8) return WIDE_TITLE;
+  if (maxWidth >= wideLen + 12) return WIDE_TITLE;
   const stackedLen = Math.max(...STACKED_TITLE.map((l) => l.length));
   if (maxWidth >= stackedLen + 4) return STACKED_TITLE;
   return ['LocalWriteAgent-MCP'];

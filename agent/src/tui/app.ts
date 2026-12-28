@@ -65,8 +65,7 @@ function centerVisible(text: string, width: number): string {
   const vis = visibleLength(text);
   if (vis >= width) return text;
   const left = Math.floor((width - vis) / 2);
-  const right = width - vis - left;
-  return ' '.repeat(left) + text + ' '.repeat(right);
+  return ' '.repeat(left) + text;
 }
 
 function wrapPlainLine(line: string, maxWidth: number): string[] {
