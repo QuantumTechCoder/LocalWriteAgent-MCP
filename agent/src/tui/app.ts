@@ -109,6 +109,20 @@ export class TuiApp {
   private origError = console.error.bind(console);
   private onResizeBound = () => this.render();
   private onDataBound = (chunk: Buffer) => this.handleInput(chunk);
+  private quitHandler?: () => void;
+
+  public onQuit(handler: () => void): void {
+    this.quitHandler = handler;
+  }
+
+  private triggerQuit(): void {
+    if (this.quitHandler) {
+      this.quitHandler();
+    } else {
+      this.stop();
+      process.exit(0);
+    }
+  }
 
   public isActive(): boolean {
     return this.active;
@@ -226,7 +240,8 @@ export class TuiApp {
       const trimmedPunch = punchline.length > cols - 4 ? punchline.slice(0, Math.max(10, cols - 7)) + '...' : punchline;
       buf += centerVisible(`\x1b[38;2;148;163;184m${trimmedPunch}\x1b[0m`, cols) + '\n\n';
       buf += centerVisible(loader, cols) + '\n\n';
-      buf += centerVisible(fsHint, cols);
+      buf += centerVisible(fsHint, cols) + '\n\n';
+      buf += centerVisible('\x1b[38;2;113;113;122mPress Q or Ctrl+C to quit\x1b[0m', cols);
       process.stdout.write(buf);
     };
 
@@ -325,7 +340,13 @@ export class TuiApp {
     const str = chunk.toString('utf8');
 
     if (str === '\x03') {
-      process.emit('SIGINT', 'SIGINT');
+      this.triggerQuit();
+      return;
+    }
+    if (this.screen === 'intro') {
+      if (str.trim().toLowerCase() === 'q') {
+        this.triggerQuit();
+      }
       return;
     }
 
@@ -383,6 +404,10 @@ export class TuiApp {
           return;
         }
         const lower = str.trim().toLowerCase();
+        if (lower === 'q') {
+          this.triggerQuit();
+          return;
+        }
         if (lower === 'c') {
           void this.triggerCopySessionInfo();
           return;
@@ -418,6 +443,10 @@ export class TuiApp {
       return;
     }
 
+    if (str.trim().toLowerCase() === 'q') {
+      this.triggerQuit();
+      return;
+    }
     if (str.trim().toLowerCase() === 'c') {
       void this.triggerCopySessionInfo();
       return;
@@ -546,14 +575,14 @@ export class TuiApp {
         });
         if (currentLine) flushBtnRow();
 
-        footerContentRows.push(cardRow('\x1b[38;2;113;113;122mClick any button • ←/→ + Enter • Shortcut key • c Copy Info • Ctrl+C Quit\x1b[0m', true));
+        footerContentRows.push(cardRow('\x1b[38;2;113;113;122mClick any button • ←/→ + Enter • Shortcut key • c Copy Info • q/Ctrl+C Quit\x1b[0m', true));
       } else {
         const shown = activePrompt.masked ? '*'.repeat(activePrompt.textValue.length) : activePrompt.textValue;
         footerContentRows.push(cardRow(`\x1b[38;2;125;211;252m> ${shown}█${RST}`, true));
         footerContentRows.push(cardRow('\x1b[38;2;113;113;122mType/paste value and press Enter • Ctrl+C Cancel${RST}', true));
       }
     } else {
-      footerContentRows.push(cardRow('\x1b[38;2;113;113;122mIdle — waiting for Claude.ai tool calls • ↑/↓ or Wheel to scroll • c Copy Info • Ctrl+C Quit\x1b[0m', false));
+      footerContentRows.push(cardRow('\x1b[38;2;113;113;122mIdle — waiting for Claude.ai tool calls • ↑/↓ or Wheel to scroll • c Copy Info • q/Ctrl+C Quit\x1b[0m', false));
     }
 
     const footerLines = [
