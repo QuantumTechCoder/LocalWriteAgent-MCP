@@ -228,11 +228,13 @@ export class TuiApp {
       for (let i = 0; i < topPad; i++) buf += '\n';
 
       const emptyAbove = titleLines.length - visibleCount;
+      const maxTitleWidth = Math.max(...titleLines.map((l) => l.length));
+      const titlePad = ' '.repeat(Math.max(0, Math.floor((cols - maxTitleWidth) / 2)));
       for (let i = 0; i < emptyAbove; i++) buf += '\n';
       for (let i = 0; i < visibleCount; i++) {
         const line = titleLines[i] ?? '';
         const colored = colorizeGradientLine(line, i / Math.max(1, titleLines.length - 1));
-        buf += centerVisible(colored, cols) + '\n';
+        buf += titlePad + colored + '\n';
       }
 
       buf += '\n';
