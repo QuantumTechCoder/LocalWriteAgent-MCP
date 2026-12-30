@@ -1,214 +1,18 @@
-// 8-row (4 terminal rows) bold OpenCode-style pixel bitmap font using half-blocks (▀, ▄, █)
-const GLYPHS: Record<string, readonly string[]> = {
-  L: [
-    '██     ',
-    '██     ',
-    '██     ',
-    '██     ',
-    '██     ',
-    '██     ',
-    '███████',
-    '███████',
-  ],
-  o: [
-    '       ',
-    '       ',
-    ' █████ ',
-    '██   ██',
-    '██   ██',
-    '██   ██',
-    ' █████ ',
-    '       ',
-  ],
-  c: [
-    '       ',
-    '       ',
-    ' ██████',
-    '██     ',
-    '██     ',
-    '██     ',
-    ' ██████',
-    '       ',
-  ],
-  a: [
-    '       ',
-    '       ',
-    ' █████ ',
-    '     ██',
-    ' ██████',
-    '██   ██',
-    ' ██████',
-    '       ',
-  ],
-  l: [
-    '██  ',
-    '██  ',
-    '██  ',
-    '██  ',
-    '██  ',
-    '██  ',
-    ' ███',
-    '    ',
-  ],
-  W: [
-    '██   ██',
-    '██   ██',
-    '██   ██',
-    '██ █ ██',
-    '██ █ ██',
-    '███████',
-    ' ██ ██ ',
-    '       ',
-  ],
-  r: [
-    '       ',
-    '       ',
-    '██ ████',
-    '███    ',
-    '██     ',
-    '██     ',
-    '██     ',
-    '       ',
-  ],
-  i: [
-    '██',
-    '  ',
-    '██',
-    '██',
-    '██',
-    '██',
-    '██',
-    '  ',
-  ],
-  t: [
-    '  ██   ',
-    '  ██   ',
-    '███████',
-    '  ██   ',
-    '  ██   ',
-    '  ██   ',
-    '   ████',
-    '       ',
-  ],
-  e: [
-    '       ',
-    '       ',
-    ' █████ ',
-    '██   ██',
-    '███████',
-    '██     ',
-    ' ██████',
-    '       ',
-  ],
-  A: [
-    '  ███  ',
-    ' ██ ██ ',
-    '██   ██',
-    '███████',
-    '██   ██',
-    '██   ██',
-    '██   ██',
-    '       ',
-  ],
-  g: [
-    '       ',
-    '       ',
-    ' █████ ',
-    '██   ██',
-    '██   ██',
-    ' ██████',
-    '     ██',
-    ' █████ ',
-  ],
-  n: [
-    '       ',
-    '       ',
-    '█████  ',
-    '██  ██ ',
-    '██  ██ ',
-    '██  ██ ',
-    '██  ██ ',
-    '       ',
-  ],
-  '-': [
-    '     ',
-    '     ',
-    '     ',
-    '█████',
-    '     ',
-    '     ',
-    '     ',
-    '     ',
-  ],
-  M: [
-    '██   ██',
-    '███ ███',
-    '██ █ ██',
-    '██ █ ██',
-    '██   ██',
-    '██   ██',
-    '██   ██',
-    '       ',
-  ],
-  C: [
-    ' █████ ',
-    '██   ██',
-    '██     ',
-    '██     ',
-    '██     ',
-    '██   ██',
-    ' █████ ',
-    '       ',
-  ],
-  P: [
-    '██████ ',
-    '██   ██',
-    '██   ██',
-    '██████ ',
-    '██     ',
-    '██     ',
-    '██     ',
-    '       ',
-  ],
-};
+import figlet from 'figlet';
 
-function renderHalfBlockText(text: string): string[] {
-  const height = 8;
-  const pixelRows: string[] = Array.from({ length: height }, () => '');
-  for (let c = 0; c < text.length; c++) {
-    const ch = text[c] ?? '';
-    const glyph = GLYPHS[ch];
-    if (!glyph) continue;
-    const gap = c < text.length - 1 ? '  ' : '';
-    for (let r = 0; r < height; r++) {
-      pixelRows[r] += (glyph[r] ?? '') + gap;
-    }
-  }
-
-  const out: string[] = [];
-  for (let r = 0; r < height; r += 2) {
-    const top = pixelRows[r] ?? '';
-    const bot = pixelRows[r + 1] ?? '';
-    const width = Math.max(top.length, bot.length);
-    let line = '';
-    for (let x = 0; x < width; x++) {
-      const tOn = (top[x] ?? ' ') !== ' ';
-      const bOn = (bot[x] ?? ' ') !== ' ';
-      if (tOn && bOn) line += '█';
-      else if (tOn) line += '▀';
-      else if (bOn) line += '▄';
-      else line += ' ';
-    }
-    out.push(line.replace(/\s+$/, ''));
-  }
-  return out;
+function renderFigletLines(text: string): string[] {
+  const raw = figlet.textSync(text, { font: 'ANSI Regular' }).split('\n');
+  // Trim leading/trailing blank lines
+  while (raw.length > 0 && raw[0]!.trim() === '') raw.shift();
+  while (raw.length > 0 && raw[raw.length - 1]!.trim() === '') raw.pop();
+  return raw.map((l) => l.replace(/\s+$/, ''));
 }
 
-const WIDE_TITLE = renderHalfBlockText('LocalWriteAgent-MCP');
+const WIDE_TITLE = renderFigletLines('LocalWriteAgent-MCP');
 const STACKED_TITLE = [
-  ...renderHalfBlockText('LocalWrite'),
+  ...renderFigletLines('LocalWrite'),
   '',
-  ...renderHalfBlockText('Agent-MCP'),
+  ...renderFigletLines('Agent-MCP'),
 ];
 
 // Blue -> Light Blue gradient with cool gray/silver highlights
@@ -240,7 +44,7 @@ function colorAt(t: number): string {
 
 export function getTitleLines(maxWidth: number): string[] {
   const wideLen = Math.max(...WIDE_TITLE.map((l) => l.length));
-  if (maxWidth >= wideLen + 12) return WIDE_TITLE;
+  if (maxWidth >= wideLen + 8) return WIDE_TITLE;
   const stackedLen = Math.max(...STACKED_TITLE.map((l) => l.length));
   if (maxWidth >= stackedLen + 4) return STACKED_TITLE;
   return ['LocalWriteAgent-MCP'];
