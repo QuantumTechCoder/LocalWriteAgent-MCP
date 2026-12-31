@@ -30,8 +30,39 @@ export class TunnelClient {
     this.rpcHandler = options.rpcHandler;
   }
 
+  private detachSocket(socket: WebSocket | null, closeCode = 1000, reason = 'Replaced'): void {
+    if (!socket) return;
+    socket.removeAllListeners();
+    socket.on('error', () => {
+      // Swallow errors from retired sockets so they cannot crash or trigger reconnects
+    });
+    try {
+      if (socket.readyState === WebSocket.OPEN || socket.readyState === WebSocket.CONNECTING) {
+        socket.close(closeCode, reason);
+      }
+    } catch {
+      try {
+        socket.terminate();
+      } catch {
+        // ignore
+      }
+    }
+  }
+
   public connect(): void {
     this.isIntentionalClose = false;
+
+    if (this.reconnectTimer) {
+      clearTimeout(this.reconnectTimer);
+      this.reconnectTimer = null;
+    }
+
+    // Retire any previous socket before opening a new one (prevents duplicate 403 storms)
+    if (this.ws) {
+      const old = this.ws;
+      this.ws = null;
+      this.detachSocket(old, 1000, 'Reconnecting');
+    }
 
     // Convert http/https to ws/wss if needed
     let wsUrl = this.relayUrl.trim();
@@ -46,33 +77,40 @@ export class TunnelClient {
 
     console.log(chalk.dim(`Connecting to relay: ${wsUrl}...`));
 
+    let socket: WebSocket;
     try {
       // Advertise OpenCode only after local opt-in; old relays can ignore the header.
-      this.ws = new WebSocket(targetUrl, {
+      socket = new WebSocket(targetUrl, {
         headers: {
           Authorization: `Bearer ${this.sessionKey}`,
           ...(this.rpcHandler.hasOpenCode() ? { 'X-LocalWriteAgent-OpenCode': '1', 'X-LocalWriteAgent-OpenCode-Tests': '1' } : {}),
         },
       });
+      this.ws = socket;
     } catch (err) {
       console.error(chalk.red(`Failed to initialize WebSocket: ${err instanceof Error ? err.message : String(err)}`));
       this.scheduleReconnect();
       return;
     }
 
-    this.ws.on('open', () => {
+    socket.on('open', () => {
+      if (socket !== this.ws) return;
       this.reconnectAttempt = 0;
+      if (this.reconnectTimer) {
+        clearTimeout(this.reconnectTimer);
+        this.reconnectTimer = null;
+      }
       tuiApp.setStatus({ relayConnected: true });
       console.log(chalk.bold.green(`✔ Connected to relay! Tunnel is active.`));
       console.log(chalk.dim(`Waiting for tool invocations from Claude...\n`));
     });
 
-    const socket = this.ws;
     let openCodeManifestVerified = false;
     let openCodeTestsVerified = false;
     let verifiedOpenCodeTools: unknown[] = [];
     let verifiedOpenCodeTests: unknown[] = [];
     socket.on('message', async (data) => {
+      if (socket !== this.ws) return;
       let request: JsonRpcRequest;
       try {
         request = JSON.parse(data.toString());
@@ -163,13 +201,17 @@ export class TunnelClient {
       }
     });
 
-    this.ws.on('ping', () => {
-      if (this.ws && this.ws.readyState === WebSocket.OPEN) {
-        this.ws.pong();
+    socket.on('ping', () => {
+      if (socket === this.ws && socket.readyState === WebSocket.OPEN) {
+        socket.pong();
       }
     });
 
-    this.ws.on('close', (code, reason) => {
+    socket.on('close', (code, reason) => {
+      if (socket !== this.ws) return;
+      this.ws = null;
+      tuiApp.setStatus({ relayConnected: false });
+
       const reasonStr = reason.toString();
       if (this.isIntentionalClose) {
         return;
@@ -199,7 +241,8 @@ export class TunnelClient {
       this.scheduleReconnect();
     });
 
-    this.ws.on('error', (err) => {
+    socket.on('error', (err) => {
+      if (socket !== this.ws) return;
       if (!this.isIntentionalClose) {
         console.error(chalk.red(`⚠ Relay connection error: ${err.message}`));
       }
@@ -207,30 +250,28 @@ export class TunnelClient {
   }
 
   public rotateSessionKey(newKey: string): void {
-    // 1. Immediately notify relay to purge old key before closing socket
-    if (this.ws && this.ws.readyState === WebSocket.OPEN) {
-      try {
-        this.ws.send(JSON.stringify({ jsonrpc: '2.0', method: 'relay/revoke_key' }));
-      } catch {
-        // ignore send errors on closing socket
-      }
-    }
-    // 2. Synchronously invalidate old key locally
-    this.sessionKey = newKey;
+    const oldSocket = this.ws;
+    this.ws = null;
+
+    // 1. Cancel any pending reconnect timer first
     if (this.reconnectTimer) {
       clearTimeout(this.reconnectTimer);
       this.reconnectTimer = null;
     }
-    this.isIntentionalClose = true;
-    if (this.ws) {
+
+    // 2. Immediately notify relay to purge old key before closing socket
+    if (oldSocket && oldSocket.readyState === WebSocket.OPEN) {
       try {
-        this.ws.close(1000, 'Session key rotated');
+        oldSocket.send(JSON.stringify({ jsonrpc: '2.0', method: 'relay/revoke_key' }));
       } catch {
-        // ignore
+        // ignore send errors on closing socket
       }
-      this.ws = null;
     }
-    this.isIntentionalClose = false;
+
+    // 3. Synchronously invalidate old key locally and detach old socket listeners
+    //    so its async 'close' event can NEVER trigger a stale reconnect!
+    this.sessionKey = newKey;
+    this.detachSocket(oldSocket, 1000, 'Session key rotated');
     this.reconnectAttempt = 0;
     tuiApp.setStatus({ relayConnected: false, sessionKey: newKey });
     this.connect();
@@ -242,14 +283,18 @@ export class TunnelClient {
       clearTimeout(this.reconnectTimer);
       this.reconnectTimer = null;
     }
-    if (this.ws) {
-      this.ws.close();
-      this.ws = null;
-    }
+    const oldSocket = this.ws;
+    this.ws = null;
+    this.detachSocket(oldSocket, 1000, 'Client closing');
   }
 
   private scheduleReconnect(): void {
     if (this.isIntentionalClose) return;
+    if (this.ws && (this.ws.readyState === WebSocket.OPEN || this.ws.readyState === WebSocket.CONNECTING)) return;
+    if (this.reconnectTimer) {
+      clearTimeout(this.reconnectTimer);
+      this.reconnectTimer = null;
+    }
 
     this.reconnectAttempt++;
     // Exponential backoff capped at 10s: 1s, 2s, 4s, 8s, 10s
@@ -258,6 +303,7 @@ export class TunnelClient {
     console.log(chalk.dim(`Reconnecting in ${delay / 1000}s (Attempt #${this.reconnectAttempt})...`));
 
     this.reconnectTimer = setTimeout(() => {
+      this.reconnectTimer = null;
       this.connect();
     }, delay);
   }

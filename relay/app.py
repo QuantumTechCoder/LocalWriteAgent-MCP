@@ -145,9 +145,12 @@ class SessionRegistry:
         }
         return True, "", 1000
 
-    def unregister(self, key: str) -> None:
+    def unregister(self, key: str, ws: Optional[WebSocket] = None) -> bool:
+        if ws is not None and self._sessions.get(key) is not ws:
+            return False
         self._sessions.pop(key, None)
         self._metadata.pop(key, None)
+        return True
 
     def get(self, key: str) -> Optional[WebSocket]:
         return self._sessions.get(key)
@@ -568,9 +571,10 @@ mcp_session_keys: Dict[str, str] = {}
 mcp_cli_tools_cache: Dict[str, Dict[str, Any]] = {}
 
 
-def revoke_session_key_immediately(session_key: str) -> None:
+def revoke_session_key_immediately(session_key: str, ws: Optional[WebSocket] = None) -> None:
     """Immediately invalidate a session key across tunnel registry, MCP bindings, cache, and pending RPCs."""
-    session_registry.unregister(session_key)
+    if not session_registry.unregister(session_key, ws):
+        return
     mcp_cli_tools_cache.pop(session_key, None)
     for sid in [k for k, v in mcp_session_keys.items() if v == session_key]:
         mcp_session_keys.pop(sid, None)
@@ -749,6 +753,8 @@ async def websocket_tunnel(websocket: WebSocket):
         try:
             while True:
                 await asyncio.sleep(HEARTBEAT_INTERVAL_SECONDS)
+                if session_registry.get(key) is not websocket:
+                    break
                 # Check dead socket
                 last_pong = session_registry.get_last_pong(key)
                 if (time.time() - last_pong) > (2.5 * HEARTBEAT_INTERVAL_SECONDS):
@@ -773,7 +779,7 @@ async def websocket_tunnel(websocket: WebSocket):
         log_buffer.add("tunnel_disconnect", "Local agent tunnel closed with error", {"session_hash": s_hash})
     finally:
         ping_task.cancel()
-        revoke_session_key_immediately(key)
+        revoke_session_key_immediately(key, websocket)
         logger.info(f"[WSS] Session '{s_hash}' cleaned up. Remaining active: {session_registry.count()}")
 
 
