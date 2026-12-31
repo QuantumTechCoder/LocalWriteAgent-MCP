@@ -3,7 +3,7 @@ title: "LocalWriteAgent-MCP Part 4: Full-Screen TUI, Clickable Confirmations & H
 published: false
 series: "LocalWriteAgent-MCP"
 cover_image: https://localwrite-mcp.pages.dev/screenshots/part4-cover.jpg
-tags: showdev, discuss, mcp, security
+tags: showdev, mcp, node, security
 ---
 
 ![LocalWriteAgent-MCP Part 4 Cover](https://localwrite-mcp.pages.dev/screenshots/part4-cover.jpg)
@@ -73,6 +73,15 @@ Typing `y`/`n`/`a` into raw scrolling terminal output gets messy fast once diffs
 - **One-Click `⎘ Copy Session Info (c)`:** Copies `Session Key`, `OpenCode Key`, `OpenCode Model`, and `Folder Path` in one click.
 - **Fort-Knox Hot-Reset Buttons:** Hit **`⚠ Hot-Reset LWA Token`** or **`⚠ Hot-Reset OpenCode Token`** in the top bar if a key is ever exposed — after confirming the emergency modal, the old key is invalidated instantaneously across both the local agent and relay while preserving your write/session history.
 - **Socket Rotation Race Fix (`agent/src/client.ts` + `relay/app.py`):** Fixed a WebSocket reconnect storm (`403 Session key already in use`) caused by stale retired sockets firing async `close` events after `rotateSessionKey()` or `connect()`.
+
+---
+
+## 5. Bugs We Hit & Fixed Building v3.0.0
+
+1. **Staggered ASCII Title Rows (`agent/src/tui/app.ts` + `asciiTitle.ts`):** Centering each line of the title *independently* after trimming trailing spaces shifted shorter rows horizontally by 1–3 columns, and trailing spaces up to `cols` triggered Windows Terminal auto-wrap. Fixed by computing one shared `titlePad` for the whole block and rendering with `figlet` (`ANSI Regular`).
+2. **`Ctrl+C` / `Q` Ignored During Loading (`agent/src/tui/app.ts`):** `SIGINT` listeners were attached after `playIntroAndLoad` and `client.connect()`, leaving users stuck if they ran the command by mistake. Added `tuiApp.onQuit()` and `Q` / `Ctrl+C` handling directly inside the intro loop.
+3. **`403` Reconnect Storm After Hot-Reset (`agent/src/client.ts` + `relay/app.py`):** `rotateSessionKey()` reset `isIntentionalClose = false` synchronously before the retired WebSocket's async `close` event fired, spawning duplicate parallel connections against the relay. Fixed by stripping listeners via `detachSocket()`, guarding every handler with `socket === this.ws`, clearing pending `reconnectTimer`s in `connect()`, and checking socket identity in `SessionRegistry.unregister(key, ws)`.
+4. **Session-Bound `init` `NameError` (`relay/app.py`):** Caught during FastAPI `TestClient` verification of `X-Session-Key` / `?session_key=` binding and fixed to use `KEY_REGEX` + `len(set(init_key)) >= 8` alongside fail-closed `503` checks.
 
 ![Emergency Hot-Reset LWA Token confirmation modal](https://localwrite-mcp.pages.dev/screenshots/part4-hotreset-lwa-modal.jpg)
 
