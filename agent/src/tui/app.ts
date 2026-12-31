@@ -14,7 +14,7 @@ interface HitBox {
   row: number; // 1-based terminal row
   colStart: number; // 1-based terminal column
   colEnd: number; // 1-based inclusive
-  action: { kind: 'button'; index: number } | { kind: 'copy' };
+  action: { kind: 'button'; index: number } | { kind: 'copy' } | { kind: 'reset_lwa' } | { kind: 'reset_oc' };
 }
 
 interface ActivePrompt {
@@ -109,9 +109,14 @@ export class TuiApp {
   private onResizeBound = () => this.render();
   private onDataBound = (chunk: Buffer) => this.handleInput(chunk);
   private quitHandler?: () => void;
+  private hotResetHandler?: (target: 'lwa' | 'opencode') => void;
 
   public onQuit(handler: () => void): void {
     this.quitHandler = handler;
+  }
+
+  public onHotReset(handler: (target: 'lwa' | 'opencode') => void): void {
+    this.hotResetHandler = handler;
   }
 
   private triggerQuit(): void {
@@ -379,6 +384,14 @@ export class TuiApp {
             void this.triggerCopySessionInfo();
             return;
           }
+          if (hit.action.kind === 'reset_lwa') {
+            if (!this.prompt) this.hotResetHandler?.('lwa');
+            return;
+          }
+          if (hit.action.kind === 'reset_oc') {
+            if (!this.prompt && this.status.opencodeEnabled) this.hotResetHandler?.('opencode');
+            return;
+          }
           if (this.prompt?.kind === 'buttons') {
             this.resolveButton(hit.action.index);
             return;
@@ -505,18 +518,42 @@ export class TuiApp {
     const copyBtn = this.copiedFlash
       ? pill('✔ Copied!', [22, 101, 52], [240, 253, 244])
       : pill('⎘ Copy Session Info (c)', [39, 39, 42], [228, 228, 231]);
+    const resetLwaBtn = pill('⚠ Hot-Reset LWA Token', [153, 27, 27], [254, 226, 226]);
+    const resetOcBtn = this.status.opencodeEnabled
+      ? pill('⚠ Hot-Reset OpenCode Token', [153, 27, 27], [254, 226, 226])
+      : '';
 
     const leftTop = `${brand}  ${connPill} ${modePill}`;
-    const gap = Math.max(1, inner - visibleLength(leftTop) - visibleLength(copyBtn));
-    const topLineContent = `${leftTop}${' '.repeat(gap)}${copyBtn}`;
-    // Row 2 (1-based) is the top bar content row inside the top card
-    const copyColStart = 3 + visibleLength(leftTop) + gap;
-    this.hitBoxes.push({
-      row: 2,
-      colStart: copyColStart,
-      colEnd: copyColStart + visibleLength(copyBtn) - 1,
-      action: { kind: 'copy' },
-    });
+    const rightTop = `${copyBtn} ${resetLwaBtn}${resetOcBtn ? ` ${resetOcBtn}` : ''}`;
+    const canFitSingleRow = visibleLength(leftTop) + 1 + visibleLength(rightTop) <= inner;
+
+    let topBarRows: string[];
+    if (canFitSingleRow) {
+      const gap = Math.max(1, inner - visibleLength(leftTop) - visibleLength(rightTop));
+      const topLineContent = `${leftTop}${' '.repeat(gap)}${rightTop}`;
+      let col = 3 + visibleLength(leftTop) + gap;
+      this.hitBoxes.push({ row: 2, colStart: col, colEnd: col + visibleLength(copyBtn) - 1, action: { kind: 'copy' } });
+      col += visibleLength(copyBtn) + 1;
+      this.hitBoxes.push({ row: 2, colStart: col, colEnd: col + visibleLength(resetLwaBtn) - 1, action: { kind: 'reset_lwa' } });
+      if (resetOcBtn) {
+        col += visibleLength(resetLwaBtn) + 1;
+        this.hitBoxes.push({ row: 2, colStart: col, colEnd: col + visibleLength(resetOcBtn) - 1, action: { kind: 'reset_oc' } });
+      }
+      topBarRows = [cardRow(topLineContent, true, '\x1b[48;2;15;23;42m')];
+    } else {
+      let col = 3;
+      this.hitBoxes.push({ row: 3, colStart: col, colEnd: col + visibleLength(copyBtn) - 1, action: { kind: 'copy' } });
+      col += visibleLength(copyBtn) + 1;
+      this.hitBoxes.push({ row: 3, colStart: col, colEnd: col + visibleLength(resetLwaBtn) - 1, action: { kind: 'reset_lwa' } });
+      if (resetOcBtn) {
+        col += visibleLength(resetLwaBtn) + 1;
+        this.hitBoxes.push({ row: 3, colStart: col, colEnd: col + visibleLength(resetOcBtn) - 1, action: { kind: 'reset_oc' } });
+      }
+      topBarRows = [
+        cardRow(leftTop, true, '\x1b[48;2;15;23;42m'),
+        cardRow(rightTop, true, '\x1b[48;2;15;23;42m'),
+      ];
+    }
 
     const dirLimit = Math.max(16, inner - 42);
     const dirText = this.status.workingDir.length > dirLimit
@@ -530,7 +567,7 @@ export class TuiApp {
 
     const headerLines = [
       cardTop(undefined, true),
-      cardRow(topLineContent, true, '\x1b[48;2;15;23;42m'),
+      ...topBarRows,
       cardRow(sessionLine, true),
       cardRow(ocLine, true),
       cardBot(true),

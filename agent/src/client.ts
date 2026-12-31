@@ -206,6 +206,36 @@ export class TunnelClient {
     });
   }
 
+  public rotateSessionKey(newKey: string): void {
+    // 1. Immediately notify relay to purge old key before closing socket
+    if (this.ws && this.ws.readyState === WebSocket.OPEN) {
+      try {
+        this.ws.send(JSON.stringify({ jsonrpc: '2.0', method: 'relay/revoke_key' }));
+      } catch {
+        // ignore send errors on closing socket
+      }
+    }
+    // 2. Synchronously invalidate old key locally
+    this.sessionKey = newKey;
+    if (this.reconnectTimer) {
+      clearTimeout(this.reconnectTimer);
+      this.reconnectTimer = null;
+    }
+    this.isIntentionalClose = true;
+    if (this.ws) {
+      try {
+        this.ws.close(1000, 'Session key rotated');
+      } catch {
+        // ignore
+      }
+      this.ws = null;
+    }
+    this.isIntentionalClose = false;
+    this.reconnectAttempt = 0;
+    tuiApp.setStatus({ relayConnected: false, sessionKey: newKey });
+    this.connect();
+  }
+
   public close(): void {
     this.isIntentionalClose = true;
     if (this.reconnectTimer) {

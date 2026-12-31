@@ -47,6 +47,7 @@ Typing `y`/`n`/`a` into raw scrolling terminal output gets messy fast once diffs
 - **Fullscreen Detection & Auto-Maximize:** Detects non-fullscreen terminals during loading, prompts to switch, and auto-maximizes cleanly right before the main workspace appears — with full `resize` handling so borders never break.
 - **Startup OpenCode Prompt + Auto-Token:** Click `[ Yes ]` or `[ No ]` on startup to enable OpenCode; if `Yes`, LocalWriteAgent auto-generates your 48-character `LOCALWRITEAGENT_OPENCODE_TOKEN` and displays it in the header.
 - **Clickable Confirmation Buttons:** Mouse-click (SGR mouse tracking), arrow-key + Enter, or press shortcut keys on `[ Allow Once ]`, `[ Always ]`, `[ Confirm Delete ]`, and `[ Deny ]` buttons in the bottom action dock.
+- **One-Click Session Copy & Fort-Knox Hot-Reset Buttons:** Copy your `Session Key`, `OpenCode Key`, `OpenCode Model`, and `Folder Path` with one click (`⎘ Copy Session Info (c)`), or hit the red **`⚠ Hot-Reset LWA Token`** / **`⚠ Hot-Reset OpenCode Token`** emergency buttons if a key is ever exposed — invalidating the old key instantaneously across both the local agent and relay while preserving your write history.
 
 ---
 

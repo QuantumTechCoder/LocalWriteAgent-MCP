@@ -32,7 +32,7 @@ function isNativeNotFound(error: unknown): boolean {
 
 export class OpenCodeSessionTools {
   private readonly store: SessionStore;
-  private readonly expectedToken?: Buffer;
+  private expectedToken?: Buffer;
   private readonly closing = new Map<string, Promise<ToolResult>>();
   private readonly tasks: TaskRunner;
 
@@ -63,6 +63,13 @@ export class OpenCodeSessionTools {
     if (this.expectedToken) {
       void this.tasks.resume().catch(() => console.error('Could not load persisted OpenCode tasks.'));
     }
+  }
+
+  public rotateToken(newToken: string): void {
+    if (!/^[A-Za-z0-9_-]{43,128}$/.test(newToken)) {
+      throw new Error('OpenCode token must be 43-128 URL-safe characters.');
+    }
+    this.expectedToken = hash(newToken);
   }
 
   private async taskSession(sessionId: string, directory: string) {

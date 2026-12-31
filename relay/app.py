@@ -327,6 +327,14 @@ class RpcDispatcher:
             session_registry.update_pong(session_key)
             return
 
+        # Emergency hot-reset revocation from local CLI
+        if payload.get("method") == "relay/revoke_key":
+            s_hash = hash_key(session_key)
+            revoke_session_key_immediately(session_key)
+            log_buffer.add("revoke", "Session key emergency-revoked by local CLI", {"session_hash": s_hash})
+            logger.info(f"[WSS] Emergency key revocation for session_hash '{s_hash}'")
+            return
+
         req_id = str(payload.get("id"))
         pending = self._pending.get(req_id)
         if pending is None or pending[1] != session_key:
@@ -559,6 +567,15 @@ mcp_sessions: Dict[str, float] = {}
 mcp_session_keys: Dict[str, str] = {}
 mcp_cli_tools_cache: Dict[str, Dict[str, Any]] = {}
 
+
+def revoke_session_key_immediately(session_key: str) -> None:
+    """Immediately invalidate a session key across tunnel registry, MCP bindings, cache, and pending RPCs."""
+    session_registry.unregister(session_key)
+    mcp_cli_tools_cache.pop(session_key, None)
+    for sid in [k for k, v in mcp_session_keys.items() if v == session_key]:
+        mcp_session_keys.pop(sid, None)
+    dispatcher.abort_session_requests(session_key, "Session key was revoked or disconnected.")
+
 # ---------------------------------------------------------------------------
 # FastAPI Application & Security Configuration
 # ---------------------------------------------------------------------------
@@ -609,8 +626,7 @@ async def startup_event():
                             await ws.close(code=4001, reason="Session lifetime expired (8h TTL). Please reconnect.")
                         except Exception:
                             pass
-                    session_registry.unregister(key)
-                    dispatcher.abort_session_requests(key, "Session TTL expired")
+                    revoke_session_key_immediately(key)
                     logger.info(f"[TTL] Expired session_hash '{hash_key(key)}' after 8 hours.")
 
             # 3. Clean MCP sessions older than 24h
@@ -757,8 +773,7 @@ async def websocket_tunnel(websocket: WebSocket):
         log_buffer.add("tunnel_disconnect", "Local agent tunnel closed with error", {"session_hash": s_hash})
     finally:
         ping_task.cancel()
-        session_registry.unregister(key)
-        dispatcher.abort_session_requests(key, "Tunnel closed")
+        revoke_session_key_immediately(key)
         logger.info(f"[WSS] Session '{s_hash}' cleaned up. Remaining active: {session_registry.count()}")
 
 

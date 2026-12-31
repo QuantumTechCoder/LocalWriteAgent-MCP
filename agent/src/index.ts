@@ -292,6 +292,43 @@ async function main(): Promise<void> {
 
   client.connect();
 
+  if (isInteractiveTty) {
+    tuiApp.onHotReset((target) => {
+      void (async () => {
+        if (target === 'lwa') {
+          const confirm = await tuiApp.askButtons(
+            '⚠ EMERGENCY KEY RESET: Only use this if your LocalWriteAgent-MCP key was compromised. This immediately invalidates the old key (your write/activity history is preserved), and you must give the new key to Claude. Confirm?',
+            [
+              { label: 'Confirm Reset LWA Key (y)', value: 'y', shortcut: 'y', tone: 'danger' },
+              { label: 'Cancel (n)', value: 'n', shortcut: 'n', tone: 'neutral' },
+            ],
+          );
+          if (confirm === 'y') {
+            const newKey = generateSessionKey();
+            sessionKey = newKey;
+            client.rotateSessionKey(newKey);
+            console.log(chalk.bold.yellow(`\n🔒 LocalWriteAgent-MCP Session Key hot-reset! Old key invalidated immediately. New key: ${newKey} (give this to Claude).`));
+          }
+        } else if (target === 'opencode' && openCodeSessions) {
+          const confirm = await tuiApp.askButtons(
+            '⚠ EMERGENCY TOKEN RESET: Only use this if your OpenCode token was compromised. This immediately invalidates the old token (your write/session history is preserved), and you must give the new token to Claude. Confirm?',
+            [
+              { label: 'Confirm Reset OpenCode Token (y)', value: 'y', shortcut: 'y', tone: 'danger' },
+              { label: 'Cancel (n)', value: 'n', shortcut: 'n', tone: 'neutral' },
+            ],
+          );
+          if (confirm === 'y') {
+            const newToken = randomBytes(36).toString('base64url');
+            opencodeToken = newToken;
+            openCodeSessions.rotateToken(newToken);
+            tuiApp.setStatus({ opencodeToken: newToken });
+            console.log(chalk.bold.yellow('\n🔒 OpenCode Token hot-reset! Old token invalidated immediately. Copy the new token from the header for Claude.'));
+          }
+        }
+      })();
+    });
+  }
+
   // Clean shutdown
   let shuttingDown = false;
   const shutdown = async () => {
