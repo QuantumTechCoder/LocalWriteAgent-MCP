@@ -1,9 +1,11 @@
 ---
 title: "LocalWriteAgent-MCP Part 4: Full-Screen TUI, Clickable Confirmations & Hot-Reset Keys"
-published: false
+published: true
 series: "LocalWriteAgent-MCP"
 cover_image: https://localwrite-mcp.pages.dev/screenshots/part4-cover.jpg
 tags: showdev, mcp, node, security
+devto_url: https://dev.to/necoz/localwriteagent-mcp-part-4-full-screen-tui-clickable-confirmations-hot-reset-keys-55m6
+devto_alt_url: https://dev.to/startupcafe/localwriteagent-mcp-part-4-full-screen-tui-clickable-confirmations-hot-reset-keys-3m5k
 ---
 
 ![LocalWriteAgent-MCP Part 4 Cover](https://localwrite-mcp.pages.dev/screenshots/part4-cover.jpg)
