@@ -1,9 +1,12 @@
 ---
-title: "LocalWriteAgent-MCP Part 4: Full-Screen TUI, Clickable Confirmations & Fail-Closed Receipts"
+title: "LocalWriteAgent-MCP Part 4: Full-Screen TUI, Clickable Confirmations & Hot-Reset Keys"
 published: false
 series: "LocalWriteAgent-MCP"
+cover_image: https://localwrite-mcp.pages.dev/screenshots/part4-cover.jpg
 tags: showdev, discuss, mcp, security
 ---
+
+![LocalWriteAgent-MCP Part 4 Cover](https://localwrite-mcp.pages.dev/screenshots/part4-cover.jpg)
 
 Following [Part 3](https://dev.to/necoz/localwriteagent-mcp-part-3-closing-the-split-view-relay-gap-snapshot-drift-protection-1605), **@obsidianstudio** left a sharp security review in the comments pointing out three edge cases in our bound-session `tools/list` forwarding and `--opencode-review` drift guard. All three are now shipped alongside a major **v3.0.0 TUI upgrade** in `npx localwriteagent@3.0.0`:
 
@@ -39,16 +42,45 @@ In `agent/src/opencode/review.ts`:
 
 ---
 
-## 4. Major Upgrade (`v3.0.0`): Full-Screen TUI with Clickable Buttons
+## 4. Major Upgrade (`v3.0.0`): Full-Screen TUI, Clickable Buttons & Hot-Reset Keys
 
 Typing `y`/`n`/`a` into raw scrolling terminal output gets messy fast once diffs and OpenCode logs start flowing. `npx localwriteagent@3.0.0` replaces the plain CLI with a responsive, full-screen TUI (`agent/src/tui/`):
 
-- **Animated Intro & Loading Screen (min. 2s):** Big blue-to-light-blue gradient `LocalWriteAgent-MCP` block title dropping into place, punchline, and Ubuntu-style red/white `Loading...` dots while generating your key and initializing.
-- **Fullscreen Detection & Auto-Maximize:** Detects non-fullscreen terminals during loading, prompts to switch, and auto-maximizes cleanly right before the main workspace appears — with full `resize` handling so borders never break.
-- **Startup OpenCode Prompt + Auto-Token:** Click `[ Yes ]` or `[ No ]` on startup to enable OpenCode; if `Yes`, LocalWriteAgent auto-generates your 48-character `LOCALWRITEAGENT_OPENCODE_TOKEN` and displays it in the header.
-- **Clickable Confirmation Buttons:** Mouse-click (SGR mouse tracking), arrow-key + Enter, or press shortcut keys on `[ Allow Once ]`, `[ Always ]`, `[ Confirm Delete ]`, and `[ Deny ]` buttons in the bottom action dock.
-- **One-Click Session Copy & Fort-Knox Hot-Reset Buttons:** Copy your `Session Key`, `OpenCode Key`, `OpenCode Model`, and `Folder Path` with one click (`⎘ Copy Session Info (c)`), or hit the red **`⚠ Hot-Reset LWA Token`** / **`⚠ Hot-Reset OpenCode Token`** emergency buttons if a key is ever exposed — invalidating the old key instantaneously across both the local agent and relay while preserving your write history.
-- **Socket Rotation Race Fix (`agent/src/client.ts` + `relay/app.py`):** Fixed a WebSocket reconnect storm (`403 Session key already in use`) caused by stale retired sockets firing async `close` events after `rotateSessionKey()` or `connect()`. Every socket handler now guards `socket === this.ws`, `detachSocket()` strips listeners before retiring old sockets, and `SessionRegistry.unregister(key, ws)` refuses to evict a newer active socket.
+### Animated `figlet` Intro, Fullscreen Auto-Maximize & OpenCode Model Picker
+- **Animated Intro & Loading Screen (min. 2s post-animation):** Renders `LOCALWRITE AGENT-MCP` in `figlet` `ANSI Regular` with a blue-to-light-blue gradient, punchline, and Ubuntu-style red/white `Loading...` dots while initializing (`Q` or `Ctrl+C` quits anytime).
+- **Fullscreen Detection & Auto-Maximize:** Prompts during loading if not fullscreen, then auto-maximizes cleanly right before launching the workspace, with full `resize` responsiveness.
+
+![LocalWriteAgent-MCP v3.0.0 animated intro screen](https://localwrite-mcp.pages.dev/screenshots/part4-tui-intro.png)
+
+- **Startup OpenCode Prompt + Clickable Model Picker:** Click **`[ Yes (Start OpenCode) ]`** or **`[ No (File Tools Only) ]`** on startup, choose whether to kill or reuse any existing `opencode serve`, and pick your OpenCode model with one click — LocalWriteAgent auto-generates your 48-character `LOCALWRITEAGENT_OPENCODE_TOKEN` and displays it in the header.
+
+![Clickable startup OpenCode prompt inside LocalWriteAgent-MCP v3.0.0 TUI](https://localwrite-mcp.pages.dev/screenshots/part4-tui-opencode-prompt.png)
+
+![Clickable OpenCode model picker inside LocalWriteAgent-MCP v3.0.0 TUI](https://localwrite-mcp.pages.dev/screenshots/part4-tui-model-picker.png)
+
+### Live Diff Review, OpenCode Delegation & Rendered Results
+- **Clickable Confirmation Buttons:** Mouse-click (SGR mouse tracking), arrow-key + Enter, or press shortcut keys on `[ Allow (Y) ]`, `[ A ]`, `[ Always (a) ]`, `[ Confirm Delete ]`, and `[ Deny (N) ]` in the bottom action dock:
+
+![Interactive file diff preview with clickable Allow/Always/Deny buttons](https://localwrite-mcp.pages.dev/screenshots/part4-tui-diff-preview.png)
+
+![Initial cyber HI landing page built via LocalWriteAgent-MCP](https://localwrite-mcp.pages.dev/screenshots/part4-rendered-hi.jpg)
+
+![Delegating scroll-scramble animation to OpenCode via LocalWriteAgent-MCP v3.0.0](https://localwrite-mcp.pages.dev/screenshots/part4-tui-opencode-run.jpg)
+
+![Scroll-scramble animation built by OpenCode via Claude.ai](https://localwrite-mcp.pages.dev/screenshots/part4-rendered-scramble.jpg)
+
+### One-Click Session Copy & Fort-Knox Hot-Reset Keys
+- **One-Click `⎘ Copy Session Info (c)`:** Copies `Session Key`, `OpenCode Key`, `OpenCode Model`, and `Folder Path` in one click.
+- **Fort-Knox Hot-Reset Buttons:** Hit **`⚠ Hot-Reset LWA Token`** or **`⚠ Hot-Reset OpenCode Token`** in the top bar if a key is ever exposed — after confirming the emergency modal, the old key is invalidated instantaneously across both the local agent and relay while preserving your write/session history.
+- **Socket Rotation Race Fix (`agent/src/client.ts` + `relay/app.py`):** Fixed a WebSocket reconnect storm (`403 Session key already in use`) caused by stale retired sockets firing async `close` events after `rotateSessionKey()` or `connect()`.
+
+![Emergency Hot-Reset LWA Token confirmation modal](https://localwrite-mcp.pages.dev/screenshots/part4-hotreset-lwa-modal.jpg)
+
+![Emergency Hot-Reset OpenCode Token confirmation modal](https://localwrite-mcp.pages.dev/screenshots/part4-hotreset-oc-modal.jpg)
+
+![Claude.ai confirming old hot-reset keys are rejected immediately](https://localwrite-mcp.pages.dev/screenshots/part4-claude-old-keys-rejected.jpg)
+
+![Claude.ai verifying newly rotated keys copied from the TUI](https://localwrite-mcp.pages.dev/screenshots/part4-claude-new-keys-work.png)
 
 ---
 
