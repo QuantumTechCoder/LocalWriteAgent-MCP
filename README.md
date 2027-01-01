@@ -6,7 +6,7 @@
 
 [![npm version](https://img.shields.io/npm/v/localwriteagent?color=6366f1&label=npm%20package)](https://www.npmjs.com/package/localwriteagent)
 [![PR Check](https://github.com/QuantumTechCoder/LocalWriteAgent-MCP/actions/workflows/pr-check.yml/badge.svg)](https://github.com/QuantumTechCoder/LocalWriteAgent-MCP/actions/workflows/pr-check.yml)
-[![License: MIT](https://img.shields.io/badge/License-MIT-emerald.svg)](./LICENSE)
+[![License: GPL v3](https://img.shields.io/badge/License-GPLv3-blue.svg)](./LICENSE)
 [![MCP Protocol](https://img.shields.io/badge/MCP-Streamable%20HTTP-8b5cf6.svg)](https://modelcontextprotocol.io/)
 [![Zero-Knowledge](https://img.shields.io/badge/Privacy-Zero--Knowledge-06b6d4.svg)](#-zero-knowledge-security-model)
 [![Node Version](https://img.shields.io/badge/Node-%3E%3D18.0.0-f59e0b.svg)](https://nodejs.org/)
@@ -335,4 +335,4 @@ Contributions, bug reports, and feature ideas are welcome! Check the [open issue
 
 ## 📄 License
 
-Distributed under the **MIT License**. See [LICENSE](./LICENSE) for details.
+Distributed under the **GNU General Public License v3.0 (GPL-3.0)**. See [LICENSE](./LICENSE) for details.

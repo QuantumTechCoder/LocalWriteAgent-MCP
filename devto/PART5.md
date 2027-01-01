@@ -79,7 +79,7 @@ In `relay/app.py`, `mcp_cli_tools_cache[key]` was already cleared on hot-reset a
 
 Alongside `v3.1.0`, the repository now meets GitHub's Community Standards checklist and welcomes outside PRs:
 
-- Added root `LICENSE` (MIT) and `CODE_OF_CONDUCT.md`.
+- Added root `LICENSE` (GPL-3.0) and `CODE_OF_CONDUCT.md`.
 - Added `.github/workflows/pr-check.yml` to automatically run `npm run build`, `npm test` (on both Ubuntu and Windows), and Python `relay/app.py` FastAPI `/health` verification on every pull request targeting `main`.
 - Added screenshots to `README.md` showing the full-screen TUI, clickable diff review, OpenCode integration, and emergency hot-reset modals.
 - Opened `good first issue` tickets for anyone looking to contribute!

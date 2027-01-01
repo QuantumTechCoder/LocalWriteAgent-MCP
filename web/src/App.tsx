@@ -249,7 +249,7 @@ export const App: React.FC = () => {
       {/* Footer */}
       <footer className="mt-auto border-t border-gray-900 bg-gray-950 py-10 px-4 sm:px-6 lg:px-8 text-center text-xs text-gray-500">
         <div className="max-w-7xl mx-auto flex flex-col sm:flex-row items-center justify-between gap-4">
-          <p>© 2026 LocalWriteAgent-MCP. Released under the MIT License.</p>
+          <p>© 2026 LocalWriteAgent-MCP. Released under the GNU GPL v3.0 License.</p>
           <div className="flex items-center space-x-6">
             <a
               href="https://github.com/QuantumTechCoder/LocalWriteAgent-MCP"
