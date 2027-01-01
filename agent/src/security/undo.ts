@@ -10,7 +10,21 @@ export interface EditEntry {
 class UndoManager {
   private undoStack: EditEntry[] = [];
   private redoStack: EditEntry[] = [];
-  private readonly maxEntries = 100;
+  private maxEntries = 50;
+
+  public setMaxEntries(limit: number): void {
+    if (!Number.isFinite(limit) || limit < 1) {
+      throw new Error('maxUndo must be a positive integer');
+    }
+    this.maxEntries = Math.floor(limit);
+    while (this.undoStack.length > this.maxEntries) {
+      this.undoStack.shift();
+    }
+  }
+
+  public getMaxEntries(): number {
+    return this.maxEntries;
+  }
 
   public captureBefore(filePath: string): Buffer | null {
     try {
@@ -25,7 +39,7 @@ class UndoManager {
   public record(filePath: string, before: Buffer | null): void {
     const after = this.captureBefore(filePath);
     this.undoStack.push({ filePath, before, after });
-    if (this.undoStack.length > this.maxEntries) this.undoStack.shift();
+    while (this.undoStack.length > this.maxEntries) this.undoStack.shift();
     this.redoStack = [];
   }
 

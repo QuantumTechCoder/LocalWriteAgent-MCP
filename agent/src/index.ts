@@ -7,6 +7,7 @@ import { parseCliArgs } from './config.js';
 import { generateSessionKey, isValidSessionKey } from './keygen.js';
 import { SandboxManager } from './security/sandbox.js';
 import { PermissionEngine } from './security/permissions.js';
+import { undoManager } from './security/undo.js';
 import { RpcHandler } from './rpcHandler.js';
 import { TunnelClient } from './client.js';
 import { OpenCodeV2Backend } from './opencode/backend/v2.js';
@@ -162,6 +163,7 @@ async function pickOpenCodeModel(openCode: OpenCodeServerManager, config: OpenCo
 
 async function main(): Promise<void> {
   const options = parseCliArgs();
+  undoManager.setMaxEntries(options.maxUndo);
 
   // Validate or generate session key
   let sessionKey = options.key;

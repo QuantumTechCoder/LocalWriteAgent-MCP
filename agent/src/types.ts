@@ -40,4 +40,5 @@ export interface CliOptions {
   relay: string;
   key?: string;
   opencodeReview?: string;
+  maxUndo: number;
 }
