@@ -217,7 +217,7 @@ async function main(): Promise<void> {
     }, 2000);
 
     tuiApp.setStatus({
-      version: '3.1.0',
+      version: '3.2.0',
       sessionKey,
       workingDir: sandbox.getCanonicalCwd(),
       autoApprove: options.autoApprove,
