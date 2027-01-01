@@ -134,6 +134,7 @@ class SessionRegistry:
             return False, "Session key already in use by another active connection.", 4009
 
         now = time.time()
+        mcp_cli_tools_cache.pop(key, None)
         self._sessions[key] = ws
         self._metadata[key] = {
             "connected_at": now,
@@ -1073,10 +1074,10 @@ Open **claude.ai** -> **Settings** -> **Developer / Connectors** -> **Add Custom
 Run in your local project directory:
 ```bash
 # Default Safe Mode (prompts with color-coded diff before writes/patches, confirms deletes):
-npx localwriteagent@3.0.0
+npx localwriteagent@3.1.0
 
 # Or Unrestricted Mode (auto-approves writes/patches inside working directory; deletes still confirm):
-npx localwriteagent@3.0.0 --yes
+npx localwriteagent@3.1.0 --yes
 ```
 
 ---
