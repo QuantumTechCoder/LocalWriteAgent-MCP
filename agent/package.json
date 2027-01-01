@@ -1,6 +1,6 @@
 {
   "name": "localwriteagent",
-  "version": "3.0.0",
+  "version": "3.1.0",
   "description": "Secure, zero-knowledge local filesystem agent for Claude.ai via Remote MCP",
   "type": "module",
   "main": "dist/index.js",
@@ -12,8 +12,9 @@
     "dist"
   ],
   "scripts": {
-    "build": "tsc",
-    "prepublishOnly": "tsc",
+    "clean": "node -e \"require('fs').rmSync('dist',{recursive:true,force:true})\"",
+    "build": "npm run clean && tsc",
+    "prepublishOnly": "npm run build",
     "start": "node dist/index.js",
     "dev": "tsc -w"
   },

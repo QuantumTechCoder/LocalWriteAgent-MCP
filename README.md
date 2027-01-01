@@ -5,12 +5,14 @@
 **Secure, zero-knowledge bridge connecting Claude.ai to your local filesystem via Remote MCP.**
 
 [![npm version](https://img.shields.io/npm/v/localwriteagent?color=6366f1&label=npm%20package)](https://www.npmjs.com/package/localwriteagent)
-[![License: MIT](https://img.shields.io/badge/License-MIT-emerald.svg)](https://opensource.org/licenses/MIT)
+[![PR Check](https://github.com/QuantumTechCoder/LocalWriteAgent-MCP/actions/workflows/pr-check.yml/badge.svg)](https://github.com/QuantumTechCoder/LocalWriteAgent-MCP/actions/workflows/pr-check.yml)
+[![License: MIT](https://img.shields.io/badge/License-MIT-emerald.svg)](./LICENSE)
 [![MCP Protocol](https://img.shields.io/badge/MCP-Streamable%20HTTP-8b5cf6.svg)](https://modelcontextprotocol.io/)
 [![Zero-Knowledge](https://img.shields.io/badge/Privacy-Zero--Knowledge-06b6d4.svg)](#-zero-knowledge-security-model)
 [![Node Version](https://img.shields.io/badge/Node-%3E%3D18.0.0-f59e0b.svg)](https://nodejs.org/)
 
 <p align="center">
+  <a href="#-screenshots">Screenshots</a> •
   <a href="#-quickstart">Quickstart</a> •
   <a href="#self-host-the-relay-docker">Self-Host</a> •
   <a href="#optional-opencode-integration">OpenCode</a> •
@@ -30,10 +32,37 @@
 
 **LocalWriteAgent** solves this cleanly. It connects Claude.ai directly to your local codebase using Anthropic's official **Remote Model Context Protocol (MCP)** over Streamable HTTP.
 
-- **No installation needed**: Runs instantly with `npx localwriteagent@3.0.0` (version-pinned against supply-chain drift).
+- **No installation needed**: Runs instantly with `npx localwriteagent@3.1.0` (version-pinned against supply-chain drift).
 - **Zero-knowledge cloud relay**: Ephemeral in-memory routing. Your code, diffs, file contents, and directory structures are never recorded or stored on any server.
 - **Safe diff review by default**: Claude cannot silently overwrite your code. Every proposed file creation or patch prompts with a color-coded unified diff in your terminal.
-- **Protected deletes**: File deletions can never be auto-approved—they strictly require human confirmation.
+- **Protected deletes & instant Undo/Redo**: File deletions can never be auto-approved—they strictly require human confirmation, and any write/patch/delete can be reverted with `u` (Undo) or `r` (Redo) right in the TUI.
+
+---
+
+## 📸 Screenshots
+
+<table>
+  <tr>
+    <td align="center" width="50%">
+      <img src="web/public/screenshots/part4-tui-intro.png" alt="Full-screen TUI intro splash" /><br />
+      <sub><b>Full-Screen TUI Intro</b> — Gradient block banner & auto-fullscreen</sub>
+    </td>
+    <td align="center" width="50%">
+      <img src="web/public/screenshots/part4-tui-diff-preview.png" alt="Interactive clickable diff confirmation" /><br />
+      <sub><b>Clickable Diff Review</b> — Approve once, always, or deny with mouse/keys</sub>
+    </td>
+  </tr>
+  <tr>
+    <td align="center" width="50%">
+      <img src="web/public/screenshots/part4-tui-opencode-run.jpg" alt="OpenCode live progress in TUI" /><br />
+      <sub><b>OpenCode Integration</b> — Model picker & live task status</sub>
+    </td>
+    <td align="center" width="50%">
+      <img src="web/public/screenshots/part4-hotreset-lwa-modal.jpg" alt="Hot-reset session key confirmation modal" /><br />
+      <sub><b>Emergency Hot-Reset</b> — Instant key invalidation preserving history</sub>
+    </td>
+  </tr>
+</table>
 
 ---
 
@@ -56,7 +85,7 @@
                  │ Encrypted WebSocket (Bearer Auth)
                  ▼
 ┌─────────────────────────────────────────────────────────┐
-│            npx localwriteagent@3.0.0 (Local)             │
+│            npx localwriteagent@3.1.0 (Local)             │
 │   Terminal Diff Review • Canonical Sandbox • Auto-Heart │
 └────────────────┬────────────────────────────────────────┘
                  │
@@ -85,7 +114,7 @@ You do not need to host or configure any backend infrastructure. The relay is gl
 Open your terminal in any repository or directory you want Claude to interact with, then run:
 
 ```bash
-npx localwriteagent@3.0.0
+npx localwriteagent@3.1.0
 ```
 
 Your terminal will generate a cryptographically secure 10-character session key:
@@ -127,7 +156,7 @@ Approve this patch? [Y]es once / [A]lways this file / [N]o (default: N):
 
 ## Self-Host the Relay (Docker)
 
-> **You don't need this for normal use.** The Quickstart above (`npx localwriteagent@3.0.0`) connects straight to the hosted relay with zero Docker and zero Git setup.
+> **You don't need this for normal use.** The Quickstart above (`npx localwriteagent@3.1.0`) connects straight to the hosted relay with zero Docker and zero Git setup.
 
 If you want to run your own relay server instead of using the hosted Hugging Face one:
 
@@ -144,7 +173,7 @@ curl -fsS http://127.0.0.1:7860/health
 ```bash
 npm ci
 npm run build:agent
-npx localwriteagent@3.0.0 --relay wss://your-domain.com --dir "/absolute/path/to/project"
+npx localwriteagent@3.1.0 --relay wss://your-domain.com --dir "/absolute/path/to/project"
 ```
 
 ---
@@ -190,14 +219,14 @@ Every OpenCode session/task tool requires a separate `LOCALWRITEAGENT_OPENCODE_T
 ```bash
 export LOCALWRITEAGENT_OPENCODE_TOKEN="$(node -p "require('node:crypto').randomBytes(32).toString('base64url')")"
 echo "Save this OpenCode token: $LOCALWRITEAGENT_OPENCODE_TOKEN"
-npx localwriteagent@3.0.0 --dir "/absolute/path/to/your/project"
+npx localwriteagent@3.1.0 --dir "/absolute/path/to/your/project"
 ```
 
 **Windows (PowerShell):**
 ```powershell
 $env:LOCALWRITEAGENT_OPENCODE_TOKEN = node -p "require('node:crypto').randomBytes(32).toString('base64url')"
 Write-Host "Save this OpenCode token: $env:LOCALWRITEAGENT_OPENCODE_TOKEN"
-npx localwriteagent@3.0.0 --dir "C:\absolute\path\to\your\project"
+npx localwriteagent@3.1.0 --dir "C:\absolute\path\to\your\project"
 ```
 
 If an `opencode serve` process is already running on your machine, LocalWriteAgent will ask whether to:
@@ -217,9 +246,9 @@ Call opencode_health and opencode_list_models, create an OpenCode session in the
 
 - `opencode_health` automatically reports your local `working_dir` so Claude knows where to create the session.
 - Approve each OpenCode tool call in your terminal (`y` once, `n` deny, or `a` for this workspace this session).
-- **If using Docker-isolated mode:** attach once per new session using the OpenCode setup helper inside `localwriteagent@3.0.0` to run `/connect` and `/models`, and apply staged diffs locally at the end with:
+- **If using Docker-isolated mode:** attach once per new session using the OpenCode setup helper inside `localwriteagent@3.1.0` to run `/connect` and `/models`, and apply staged diffs locally at the end with:
   ```bash
-  npx localwriteagent@3.0.0 --key YOUR_SESSION_KEY --opencode-review YOUR_SESSION_ID
+  npx localwriteagent@3.1.0 --key YOUR_SESSION_KEY --opencode-review YOUR_SESSION_ID
   ```
 
 ---
@@ -236,6 +265,9 @@ LocalWriteAgent is built from the ground up under a strict **Zero-Knowledge** gu
 | **Canonical Sandboxing** | File paths are resolved to their physical canonical paths (`fs.realpathSync`) before checking against your working directory, fully neutralizing directory traversal (`../`) and symlink attacks. |
 | **Sensitive File Guard** | Hardened boundary that automatically intercepts and prompts before reading sensitive files, including `.env*`, `*.pem`, `id_rsa*`, `.git-credentials`, `.npmrc`, `.pypirc`, `.docker/config.json`, `~/.kube/config`, and cloud credentials. |
 | **Tool Manifest Verification (TOFU)** | On connect, the relay sends its served `MCP_TOOLS` schema and SHA-256 digest. The local CLI verifies it against its pinned tool definitions and records the relay fingerprint in `~/.localwriteagent/known_relays.json` (Trust-On-First-Use), aborting immediately if a relay alters tool descriptions ("rug pull"). |
+| **Hardlink Guard** | Rejects or requires explicit confirmation when reading/writing hardlinked files (`nlink > 1`), blocking attempts like `ln .env notes.txt` to bypass sensitive-file checks. |
+| **Git-Tracked-Only Mode** | Passing `--tracked-only` restricts all reads, writes, patches, and deletes exclusively to files tracked by Git (`git ls-files --error-unmatch`). |
+| **Undo / Redo Stack** | Every `write_file`, `patch_file`, and `delete_file` snapshots prior file contents in memory so you can press `u` (Undo) or `r` (Redo) anytime in the TUI. |
 | **Protected Deletions** | `delete_file` cannot be bypassed or auto-approved. Even when running in unrestricted mode (`--yes`), file deletion **always** requires manual confirmation in your terminal. |
 | **Atomic File Operations** | Writes and patches are committed atomically using temporary swap files (`target.tmp.*`), ensuring your source files can never be corrupted by a sudden disconnect or crash. |
 
@@ -268,6 +300,7 @@ Options:
   -d, --dir <path>             Base working directory to allow local file access (default: current directory)
   -y, --yes, --unrestricted    Auto-approve file writes and patches inside CWD (deletes still confirm)
   -f, --filter                 Safe Diff Review Mode (default: enabled)
+  --tracked-only               Restrict reads/writes/patches/deletes to Git-tracked files only
   -r, --relay <url>            WebSocket relay URL (default: official hosted cloud relay)
   -k, --key <key>              Specify an existing 10-character session key (requires >= 8 distinct chars)
   -h, --help                   Display help for command
@@ -277,20 +310,29 @@ Options:
 
 ```bash
 # Default Safe Mode (Interactive diff review for all edits):
-npx localwriteagent@3.0.0
+npx localwriteagent@3.1.0
 
 # Target a specific project directory:
-npx localwriteagent@3.0.0 --dir /path/to/my-project
+npx localwriteagent@3.1.0 --dir /path/to/my-project
 
 # Unrestricted Mode (auto-approves CWD writes/patches, deletes still confirm):
-npx localwriteagent@3.0.0 --yes
+npx localwriteagent@3.1.0 --yes
+
+# Restrict access strictly to Git-tracked files:
+npx localwriteagent@3.1.0 --tracked-only
 
 # Reuse a custom session key:
-npx localwriteagent@3.0.0 --key K7M9P2X4NQ
+npx localwriteagent@3.1.0 --key K7M9P2X4NQ
 ```
+
+---
+
+## 🤝 Contributing
+
+Contributions, bug reports, and feature ideas are welcome! Check the [open issues](https://github.com/QuantumTechCoder/LocalWriteAgent-MCP/issues) (look for `good first issue` labels) and please read our [Code of Conduct](./CODE_OF_CONDUCT.md).
 
 ---
 
 ## 📄 License
 
-Distributed under the **MIT License**. See [MIT License](https://opensource.org/licenses/MIT) for details.
+Distributed under the **MIT License**. See [LICENSE](./LICENSE) for details.
