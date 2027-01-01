@@ -94,6 +94,24 @@ test('UndoManager: evicts oldest entries when exceeding maxEntries', () => {
   }
 });
 
+test('UndoManager: maxEntries=0 disables recording and clears stacks', () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'lwa-undo-zero-'));
+  const filePath = path.join(tmpDir, 'item.txt');
+  const prevMax = undoManager.getMaxEntries();
+
+  try {
+    fs.writeFileSync(filePath, 'v1', 'utf8');
+    undoManager.setMaxEntries(0);
+    assert.equal(undoManager.captureBefore(filePath), null);
+    undoManager.record(filePath, Buffer.from('v0'));
+    assert.deepEqual(undoManager.counts(), { undo: 0, redo: 0 });
+    assert.equal(undoManager.undo().ok, false);
+  } finally {
+    undoManager.setMaxEntries(prevMax);
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
 test('PermissionEngine --tracked-only: allows Git-tracked files and blocks untracked files', async () => {
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'lwa-tracked-'));
   const trackedFile = path.join(tmpDir, 'tracked.txt');

@@ -15,13 +15,13 @@ export function parseCliArgs(): CliOptions {
     .option('-r, --relay <url>', 'WebSocket relay URL', process.env.RELAY_URL || 'wss://quantumtechcoder-claudelocalwrite-mcp.hf.space')
     .option('-k, --key <key>', 'Specify an existing 10-character session key (must have at least 8 distinct characters)')
     .option('--opencode-review <session-id>', 'Review an isolated OpenCode session diff and confirm applying it locally')
-    .option('--max-undo <n>', 'Maximum number of entries to keep in the undo stack', '50')
+    .option('--max-undo <n>', 'Maximum number of undo entries to keep in memory (0 to disable)', '50')
     .parse(process.argv);
 
   const opts = program.opts();
   const autoApprove = Boolean(opts.yes || opts.unrestricted);
   const parsedMaxUndo = Number.parseInt(String(opts.maxUndo), 10);
-  const maxUndo = Number.isFinite(parsedMaxUndo) && parsedMaxUndo > 0 ? parsedMaxUndo : 50;
+  const maxUndo = Number.isFinite(parsedMaxUndo) && parsedMaxUndo >= 0 ? parsedMaxUndo : 50;
 
   return {
     dir: path.resolve(opts.dir),

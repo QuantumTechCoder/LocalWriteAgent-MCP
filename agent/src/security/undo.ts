@@ -13,10 +13,15 @@ class UndoManager {
   private maxEntries = 50;
 
   public setMaxEntries(limit: number): void {
-    if (!Number.isFinite(limit) || limit < 1) {
-      throw new Error('maxUndo must be a positive integer');
+    if (!Number.isFinite(limit) || limit < 0) {
+      throw new Error('maxUndo must be a non-negative integer');
     }
     this.maxEntries = Math.floor(limit);
+    if (this.maxEntries === 0) {
+      this.undoStack = [];
+      this.redoStack = [];
+      return;
+    }
     while (this.undoStack.length > this.maxEntries) {
       this.undoStack.shift();
     }
@@ -27,6 +32,7 @@ class UndoManager {
   }
 
   public captureBefore(filePath: string): Buffer | null {
+    if (this.maxEntries === 0) return null;
     try {
       return fs.existsSync(filePath) && fs.statSync(filePath).isFile()
         ? fs.readFileSync(filePath)
@@ -37,6 +43,7 @@ class UndoManager {
   }
 
   public record(filePath: string, before: Buffer | null): void {
+    if (this.maxEntries === 0) return;
     const after = this.captureBefore(filePath);
     this.undoStack.push({ filePath, before, after });
     while (this.undoStack.length > this.maxEntries) this.undoStack.shift();
