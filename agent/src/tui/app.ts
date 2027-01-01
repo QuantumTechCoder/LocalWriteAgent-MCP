@@ -2,6 +2,7 @@ import util from 'node:util';
 import { colorizeGradientLine, getTitleLines, renderUbuntuLoading } from './asciiTitle.js';
 import { copyToClipboard } from './clipboard.js';
 import { isTerminalFullscreen, maximizeTerminal } from './fullscreen.js';
+import { undoManager } from '../security/undo.js';
 
 export interface TuiButton {
   label: string;
@@ -94,7 +95,7 @@ export class TuiApp {
   private copyFlashTimer?: ReturnType<typeof setTimeout>;
   private copiedFlash = false;
   private status: TuiStatus = {
-    version: '3.0.0',
+    version: '3.1.0',
     sessionKey: '----------',
     workingDir: process.cwd(),
     autoApprove: false,
@@ -465,6 +466,16 @@ export class TuiApp {
       void this.triggerCopySessionInfo();
       return;
     }
+    if (str.trim().toLowerCase() === 'u') {
+      const res = undoManager.undo();
+      this.pushLog(res.ok ? `\x1b[38;2;74;222;128m↶ ${res.message}${RST}` : `\x1b[38;2;250;204;21m↶ ${res.message}${RST}`);
+      return;
+    }
+    if (str.trim().toLowerCase() === 'r') {
+      const res = undoManager.redo();
+      this.pushLog(res.ok ? `\x1b[38;2;74;222;128m↷ ${res.message}${RST}` : `\x1b[38;2;250;204;21m↷ ${res.message}${RST}`);
+      return;
+    }
     if (str === '\x1b[A' || str === '\x1b[5~') {
       this.scrollOffset = Math.min(Math.max(0, this.logs.length - 5), this.scrollOffset + 3);
       this.render();
@@ -620,7 +631,7 @@ export class TuiApp {
         footerContentRows.push(cardRow('\x1b[38;2;113;113;122mType/paste value and press Enter • Ctrl+C Cancel${RST}', true));
       }
     } else {
-      footerContentRows.push(cardRow('\x1b[38;2;113;113;122mIdle — waiting for Claude.ai tool calls • ↑/↓ or Wheel to scroll • c Copy Info • q/Ctrl+C Quit\x1b[0m', false));
+      footerContentRows.push(cardRow('\x1b[38;2;113;113;122mIdle — waiting for Claude.ai tool calls • ↑/↓ Scroll • u Undo • r Redo • c Copy Info • q/Ctrl+C Quit\x1b[0m', false));
     }
 
     const footerLines = [

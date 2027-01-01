@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import { SandboxManager } from '../security/sandbox.js';
 import { PermissionEngine } from '../security/permissions.js';
 import { VisualDiff } from '../diff/visualDiff.js';
+import { undoManager } from '../security/undo.js';
 import { ToolResult } from '../types.js';
 
 export async function executeDeleteFile(
@@ -63,7 +64,9 @@ export async function executeDeleteFile(
   }
 
   try {
+    const beforeBuf = undoManager.captureBefore(canonicalPath);
     fs.unlinkSync(canonicalPath);
+    undoManager.record(canonicalPath, beforeBuf);
     return {
       isError: false,
       content: [{ type: 'text', text: `Successfully deleted file '${relativeDisplay}'.` }],

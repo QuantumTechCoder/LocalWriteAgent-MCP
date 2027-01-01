@@ -36,6 +36,7 @@ export interface CliOptions {
   dir: string;
   autoApprove: boolean;
   filter: boolean;
+  trackedOnly: boolean;
   relay: string;
   key?: string;
   opencodeReview?: string;

@@ -1,3 +1,5 @@
+import { execFileSync } from 'node:child_process';
+import fs from 'node:fs';
 import path from 'node:path';
 import chalk from 'chalk';
 import { SandboxManager } from './sandbox.js';
@@ -14,14 +16,57 @@ export interface PermissionCheckResult {
 export class PermissionEngine {
   private sandbox: SandboxManager;
   private autoApprove: boolean; // true if --yes / --unrestricted is specified
+  private trackedOnly: boolean;
 
   // Session grants
   private sessionAllowedFiles = new Set<string>(); // Files approved with [A]lways
   private externalFolderGrants = new Map<string, AccessType>(); // External folders approved with [S]ession
 
-  constructor(sandbox: SandboxManager, autoApprove: boolean = false) {
+  constructor(sandbox: SandboxManager, autoApprove: boolean = false, trackedOnly: boolean = false) {
     this.sandbox = sandbox;
     this.autoApprove = autoApprove;
+    this.trackedOnly = trackedOnly;
+  }
+
+  private isGitTracked(canonicalPath: string): boolean {
+    try {
+      execFileSync('git', ['ls-files', '--error-unmatch', canonicalPath], {
+        cwd: this.sandbox.getCanonicalCwd(),
+        stdio: 'ignore',
+      });
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  private async checkHardlink(
+    canonicalPath: string,
+    relativeDisplay: string,
+    action: string,
+    requestId?: string | number
+  ): Promise<PermissionCheckResult | null> {
+    try {
+      if (!fs.existsSync(canonicalPath)) return null;
+      const stat = fs.lstatSync(canonicalPath);
+      if (!stat.isFile() || stat.nlink <= 1) return null;
+      console.log(
+        chalk.bold.red(`\n⚠️  SECURITY ALERT: HARDLINK DETECTED (nlink=${stat.nlink}) for ${chalk.underline(relativeDisplay)}`)
+      );
+      console.log(chalk.yellow('   This file shares an inode with another path on disk (possible .env/secret hardlink bypass).'));
+      const answer = await promptQueue.askChoice(
+        chalk.bold(`   Allow Claude to ${action} this hardlinked file? [Y]es once / [N]o (default: N): `),
+        ['Y', 'N'],
+        'N',
+        requestId
+      );
+      if (answer !== 'Y') {
+        return { allowed: false, reason: `User denied ${action} on hardlinked path (nlink=${stat.nlink}): ${relativeDisplay}` };
+      }
+      return { allowed: true };
+    } catch {
+      return null;
+    }
   }
 
   public isAutoApprove(): boolean {
@@ -37,6 +82,13 @@ export class PermissionEngine {
   ): Promise<PermissionCheckResult> {
     const canonicalPath = this.sandbox.resolveCanonicalPath(targetPath);
     const relativeDisplay = this.sandbox.getRelativeDisplayPath(canonicalPath);
+
+    if (this.trackedOnly && !this.isGitTracked(canonicalPath)) {
+      return { allowed: false, reason: `Tracked-only mode (--tracked-only) blocked read of untracked file: ${relativeDisplay}` };
+    }
+
+    const hardlink = await this.checkHardlink(canonicalPath, relativeDisplay, 'read', requestId);
+    if (hardlink) return hardlink;
 
     // 1. Sensitive file check (even inside CWD)
     const sensitive = isSensitivePath(canonicalPath);
@@ -115,6 +167,13 @@ export class PermissionEngine {
   ): Promise<PermissionCheckResult> {
     const canonicalPath = this.sandbox.resolveCanonicalPath(filePath);
     const relativeDisplay = this.sandbox.getRelativeDisplayPath(canonicalPath);
+
+    if (this.trackedOnly && !this.isGitTracked(canonicalPath)) {
+      return { allowed: false, reason: `Tracked-only mode (--tracked-only) blocked ${action} on untracked file: ${relativeDisplay}` };
+    }
+
+    const hardlink = await this.checkHardlink(canonicalPath, relativeDisplay, action, requestId);
+    if (hardlink) return hardlink;
 
     // 1. Sensitive file check
     const sensitive = isSensitivePath(canonicalPath);

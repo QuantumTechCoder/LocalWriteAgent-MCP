@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import { SandboxManager } from '../security/sandbox.js';
 import { PermissionEngine } from '../security/permissions.js';
 import { VisualDiff } from '../diff/visualDiff.js';
+import { undoManager } from '../security/undo.js';
 import { ToolResult } from '../types.js';
 
 export async function executePatchFile(
@@ -110,8 +111,10 @@ export async function executePatchFile(
   const tmpPath = `${canonicalPath}${tmpSuffix}`;
 
   try {
+    const beforeBuf = undoManager.captureBefore(canonicalPath);
     fs.writeFileSync(tmpPath, patchedContent, 'utf8');
     fs.renameSync(tmpPath, canonicalPath);
+    undoManager.record(canonicalPath, beforeBuf);
 
     return {
       isError: false,

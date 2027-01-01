@@ -196,7 +196,7 @@ async function main(): Promise<void> {
 
   // Initialize sandbox and permission engine (default: safe diff review; unrestricted only with --yes)
   const sandbox = new SandboxManager(options.dir);
-  const permissions = new PermissionEngine(sandbox, options.autoApprove);
+  const permissions = new PermissionEngine(sandbox, options.autoApprove, options.trackedOnly);
   const isInteractiveTty = Boolean(process.stdin.isTTY && process.stdout.isTTY);
 
   let openCode: OpenCodeServerManager | undefined;
@@ -215,7 +215,7 @@ async function main(): Promise<void> {
     }, 2000);
 
     tuiApp.setStatus({
-      version: '3.0.0',
+      version: '3.1.0',
       sessionKey,
       workingDir: sandbox.getCanonicalCwd(),
       autoApprove: options.autoApprove,

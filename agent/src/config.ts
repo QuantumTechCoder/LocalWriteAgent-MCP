@@ -6,11 +6,12 @@ export function parseCliArgs(): CliOptions {
   program
     .name('localwriteagent')
     .description('Local CLI listener for LocalWriteAgent-MCP with strict sandboxing and interactive diff review')
-    .version('3.0.0')
+    .version('3.1.0')
     .option('-d, --dir <path>', 'Base working directory to allow local file access', process.cwd())
     .option('-y, --yes', 'Auto-approve file writes and patches inside CWD without confirmation prompt (unrestricted mode)', false)
     .option('--unrestricted', 'Alias for --yes', false)
     .option('-f, --filter', 'Enable Edit Filter Mode (now enabled by default)', true)
+    .option('--tracked-only', 'Block read/write/patch/delete access to Git-untracked files', false)
     .option('-r, --relay <url>', 'WebSocket relay URL', process.env.RELAY_URL || 'wss://quantumtechcoder-claudelocalwrite-mcp.hf.space')
     .option('-k, --key <key>', 'Specify an existing 10-character session key (must have at least 8 distinct characters)')
     .option('--opencode-review <session-id>', 'Review an isolated OpenCode session diff and confirm applying it locally')
@@ -23,6 +24,7 @@ export function parseCliArgs(): CliOptions {
     dir: path.resolve(opts.dir),
     autoApprove,
     filter: !autoApprove,
+    trackedOnly: Boolean(opts.trackedOnly),
     relay: String(opts.relay),
     key: opts.key ? String(opts.key).toUpperCase() : undefined,
     opencodeReview: opts.opencodeReview,

@@ -3,6 +3,7 @@ import path from 'node:path';
 import { SandboxManager } from '../security/sandbox.js';
 import { PermissionEngine } from '../security/permissions.js';
 import { VisualDiff } from '../diff/visualDiff.js';
+import { undoManager } from '../security/undo.js';
 import { ToolResult } from '../types.js';
 
 export async function executeWriteFile(
@@ -68,11 +69,15 @@ export async function executeWriteFile(
       fs.mkdirSync(parentDir, { recursive: true });
     }
 
+    const beforeBuf = undoManager.captureBefore(canonicalPath);
+
     // Write to temp file first
     fs.writeFileSync(tmpPath, content, 'utf8');
 
     // Atomically rename temp file to target
     fs.renameSync(tmpPath, canonicalPath);
+
+    undoManager.record(canonicalPath, beforeBuf);
 
     const bytesWritten = Buffer.byteLength(content, 'utf8');
     const lineCount = content.split(/\r?\n/).length;
