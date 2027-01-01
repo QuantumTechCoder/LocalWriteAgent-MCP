@@ -1,0 +1,43 @@
+name: PR Verification
+
+on:
+  pull_request:
+    branches: [main]
+
+jobs:
+  verify:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Build agent and web
+        run: npm run build
+
+      - name: Run Node test suite
+        run: npm test
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Install relay test dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install fastapi uvicorn httpx starlette gradio
+
+      - name: Syntax & FastAPI TestClient checks on relay/app.py
+        run: |
+          python -m py_compile relay/app.py
+          python -c "from fastapi.testclient import TestClient; from relay.app import app; c = TestClient(app); assert c.get('/health').status_code == 200"
