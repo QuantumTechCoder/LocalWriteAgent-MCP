@@ -2,9 +2,12 @@
 title: "LocalWriteAgent-MCP Part 5: Community-Driven Hardening — Hardlink Guard, --tracked-only, Undo/Redo, and PR CI"
 published: false
 description: "Implementing every security and UX suggestion from the DEV community in LocalWriteAgent-MCP v3.1.0: hardlink bypass protection, Git-tracked-only mode, in-session Undo/Redo, clean npm builds, relay cache eviction, and automated PR checks."
+series: "LocalWriteAgent-MCP"
+cover_image: https://localwrite-mcp.pages.dev/screenshots/part5-cover.jpg
 tags: showdev, discuss, mcp, security
-series: LocalWriteAgent-MCP
 ---
+
+![LocalWriteAgent-MCP Part 5 Cover](https://localwrite-mcp.pages.dev/screenshots/part5-cover.jpg)
 
 After [Part 4](https://dev.to/necoz/localwriteagent-mcp-part-4-full-screen-tui-clickable-confirmations-hot-reset-keys-55m6), the DEV community dropped some razor-sharp security and DX suggestions across the comment threads of Parts 1 through 4. Instead of letting them sit on a backlog, **`localwriteagent@3.1.0`** ships all of them—plus full GitHub Community Standards and automated PR checks.
 
