@@ -66,6 +66,34 @@ test('UndoManager: undo and redo create, update, and delete operations', () => {
   }
 });
 
+test('UndoManager: evicts oldest entries when exceeding maxEntries', () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'lwa-undo-max-'));
+  const filePath = path.join(tmpDir, 'item.txt');
+  const prevMax = undoManager.getMaxEntries();
+
+  try {
+    undoManager.setMaxEntries(2);
+    fs.writeFileSync(filePath, 'v1', 'utf8');
+    undoManager.record(filePath, null);
+    const b2 = undoManager.captureBefore(filePath);
+    fs.writeFileSync(filePath, 'v2', 'utf8');
+    undoManager.record(filePath, b2);
+    const b3 = undoManager.captureBefore(filePath);
+    fs.writeFileSync(filePath, 'v3', 'utf8');
+    undoManager.record(filePath, b3);
+
+    assert.equal(undoManager.counts().undo, 2);
+    assert.equal(undoManager.undo().ok, true);
+    assert.equal(fs.readFileSync(filePath, 'utf8'), 'v2');
+    assert.equal(undoManager.undo().ok, true);
+    assert.equal(fs.readFileSync(filePath, 'utf8'), 'v1');
+    assert.equal(undoManager.undo().ok, false);
+  } finally {
+    undoManager.setMaxEntries(prevMax);
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
 test('PermissionEngine --tracked-only: allows Git-tracked files and blocks untracked files', async () => {
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'lwa-tracked-'));
   const trackedFile = path.join(tmpDir, 'tracked.txt');
