@@ -86,7 +86,29 @@ Alongside `v3.1.0`, the repository now meets GitHub's Community Standards checkl
 
 ![Full-Screen TUI Intro](https://raw.githubusercontent.com/QuantumTechCoder/LocalWriteAgent-MCP/main/web/public/screenshots/part4-tui-intro.png)
 
-![Interactive Clickable Diff Review](https://raw.githubusercontent.com/QuantumTechCoder/LocalWriteAgent-MCP/main/web/public/screenshots/part4-tui-diff-preview.png)
+---
+
+## Live Test: `v3.1.0` Diff Review & Instant Undo (`u`) in Action
+
+Running `v3.1.0` in a real test directory with Claude.ai:
+
+1. **Connected & ready** — the updated `Controls` bar now surfaces `u Undo • r Redo` right alongside scroll, copy, and quit:
+
+![LocalWriteAgent-MCP v3.1.0 Connected TUI](https://raw.githubusercontent.com/QuantumTechCoder/LocalWriteAgent-MCP/main/web/public/screenshots/part5-v310-connected.png)
+
+2. **Claude.ai calls `write_file`** to create `hello.txt`, triggering the interactive diff preview with clickable **Allow (Y)** / **Always (A)** / **Deny (N)** buttons:
+
+![Interactive diff preview for hello.txt](https://raw.githubusercontent.com/QuantumTechCoder/LocalWriteAgent-MCP/main/web/public/screenshots/part5-diff-hello.png)
+
+![Claude.ai confirms hello.txt creation](https://raw.githubusercontent.com/QuantumTechCoder/LocalWriteAgent-MCP/main/web/public/screenshots/part5-claude-hello.jpg)
+
+![hello.txt created on disk](https://raw.githubusercontent.com/QuantumTechCoder/LocalWriteAgent-MCP/main/web/public/screenshots/part5-explorer-hello.png)
+
+3. **Pressing `u` in the TUI** immediately reverts the creation (`↶ Undid creation (deleted hello.txt).`), removing `hello.txt` from disk—and pressing `r` redoes it cleanly:
+
+![Pressing u in TUI undoes file creation](https://raw.githubusercontent.com/QuantumTechCoder/LocalWriteAgent-MCP/main/web/public/screenshots/part5-tui-undo.png)
+
+![hello.txt removed on disk after Undo](https://raw.githubusercontent.com/QuantumTechCoder/LocalWriteAgent-MCP/main/web/public/screenshots/part5-explorer-after-undo.png)
 
 ---
 
