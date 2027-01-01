@@ -23,7 +23,7 @@ npx localwriteagent@3.2.0
 
 ## What Changed in `v3.2.0` (And Who Suggested It)
 
-### 1. Hardlink Guard (`nlink > 1`) — Suggested by `@maxbuildsdev` (Part 1)
+### 1. Hardlink Guard (`nlink > 1`) — Suggested by @maxbuildsdev (Part 1)
 
 Even with canonical path resolution (`fs.realpathSync`) and sensitive-file detection (`.env`, `.npmrc`, SSH keys), someone with local write access—or a sneaky script—could create a hardlink like `ln .env notes.txt`. Because `notes.txt` has a benign filename and lives inside the workspace, `realpathSync` resolves to `notes.txt`, not `.env`.
 
@@ -31,7 +31,7 @@ In `v3.2.0`, `PermissionEngine` now inspects `fs.lstatSync(canonicalPath).nlink`
 
 ---
 
-### 2. Git-Tracked-Only Mode (`--tracked-only`) — Suggested by `@effessdev` (Part 3)
+### 2. Git-Tracked-Only Mode (`--tracked-only`) — Suggested by @effessdev (Part 3)
 
 Want to guarantee Claude can **never** touch untracked scratch files, build artifacts, or local config files—even if they aren't on the sensitive-file list?
 
@@ -45,7 +45,7 @@ Every `read_file`, `write_file`, `patch_file`, and `delete_file` call checks `gi
 
 ---
 
-### 3. In-Session Undo & Redo (`u` / `r`) — Suggested by `@effessdev` (Part 3)
+### 3. In-Session Undo & Redo (`u` / `r`) — Suggested by @effessdev (Part 3)
 
 Made a mistake approving a patch, or want to roll back an edit immediately without touching `git checkout`?
 
@@ -57,7 +57,7 @@ Every `write_file`, `patch_file`, and `delete_file` now snapshots the previous f
 
 ---
 
-### 4. Clean `dist/` Before `tsc` — Suggested by `@nyaomaru` (Part 4)
+### 4. Clean `dist/` Before `tsc` — Suggested by @nyaomaru (Part 4)
 
 Removing an old TypeScript source file doesn't automatically remove its compiled `.js` / `.d.ts` files from `agent/dist/`. In `v3.0.0`, stale artifacts like `dist/proxy.js` and `dist/security/e2ee.js` could linger if you published without wiping `dist/` first.
 
@@ -73,7 +73,7 @@ Every `npm run build` and `npm publish` now packs a 100% clean build.
 
 ---
 
-### 5. Relay `mcp_cli_tools_cache` Eviction on Reconnect — Suggested by `@chao_yan_0eca708448360655` (Part 4)
+### 5. Relay `mcp_cli_tools_cache` Eviction on Reconnect — Suggested by @chao_yan_0eca708448360655 (Part 4)
 
 In `relay/app.py`, `mcp_cli_tools_cache[key]` was already cleared on hot-reset and disconnect, but not explicitly evicted inside `SessionRegistry.register()` when a fresh WebSocket connects. Adding `mcp_cli_tools_cache.pop(key, None)` on register eliminates any stale-cache race during rapid reconnects.
 
