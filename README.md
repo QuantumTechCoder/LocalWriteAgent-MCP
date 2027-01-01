@@ -301,6 +301,7 @@ Options:
   -y, --yes, --unrestricted    Auto-approve file writes and patches inside CWD (deletes still confirm)
   -f, --filter                 Safe Diff Review Mode (default: enabled)
   --tracked-only               Restrict reads/writes/patches/deletes to Git-tracked files only
+  --max-undo <n>               Maximum undo entries to keep in memory (default: 50, 0 to disable)
   -r, --relay <url>            WebSocket relay URL (default: official hosted cloud relay)
   -k, --key <key>              Specify an existing 10-character session key (requires >= 8 distinct chars)
   -h, --help                   Display help for command
@@ -320,6 +321,9 @@ npx localwriteagent@3.1.0 --yes
 
 # Restrict access strictly to Git-tracked files:
 npx localwriteagent@3.1.0 --tracked-only
+
+# Limit undo history to 20 entries (or 0 to disable):
+npx localwriteagent@3.1.0 --max-undo 20
 
 # Reuse a custom session key:
 npx localwriteagent@3.1.0 --key K7M9P2X4NQ

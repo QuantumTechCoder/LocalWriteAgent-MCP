@@ -53,6 +53,7 @@ Every `write_file`, `patch_file`, and `delete_file` now snapshots the previous f
 
 - **`u`** — Undo the last file write, patch, or delete (restores exact bytes, or removes a newly created file).
 - **`r`** — Redo the reverted change.
+- **`--max-undo <n>`** (contributed by [@rajatkolhapure](https://github.com/rajatkolhapure) in [PR #7](https://github.com/QuantumTechCoder/LocalWriteAgent-MCP/pull/7), plus `0` to disable) — Cap the in-memory undo stack (default `50`) or pass `--max-undo 0` to disable snapshots completely.
 
 ---
 
